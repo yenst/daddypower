@@ -1,328 +1,788 @@
-local _, D = ...
-D.classes = {"WARRIOR","ROGUE","PRIEST","DRUID","PALADIN","HUNTER","MAGE","WARLOCK","SHAMAN"}
-D.labels = {"Wisdom","Might","Kings","Salvation","Light","Sanctuary","Sacrifice"}
-D.spells = {}
-local classID = {}
-for i, token in ipairs(D.classes) do classID[token] = i end
+local _, ns = ...
 
--- Forever wire slots. Salvation stacks separately and Sacrifice is temporary.
-local ranks = {
-    {19742,19850,19852,19853,19854,25290,27142},
-    {19740,19834,19835,19836,19837,19838,25291,27140},
-    {20217}, {}, {19977,19978,19979,27144}, {20911,20912,20913,20914,27168},
+-- Addon lifecycle, spell/aura tracking, event coalescing, combat gating, and
+-- slash commands (/dp, /daddypower).
+local ipairs = ipairs
+local max = math.max
+local pairs = pairs
+local pcall = pcall
+local select = select
+
+local COALESCE_DELAY = 0.08
+local MIN_ALARM_DELAY = 0.05
+local AIM_TIMEOUT = 2
+local SECRET_CLICK_TIMEOUT = 1
+local MEMO_DURATION = 3600
+local MAX_AURAS = 255
+local UNKNOWN_NAME = _G.UNKNOWNOBJECT or "Unknown"
+
+-- Forever wire slots: Wisdom(1), Might(2), Kings(3), Salvation(4, unused), Light(5), Sanctuary(6).
+local BLESSING_RANKS = {
+    { 19742, 19850, 19852, 19853, 19854, 25290, 27142 }, -- Wisdom
+    { 19740, 19834, 19835, 19836, 19837, 19838, 25291, 27140 }, -- Might
+    { 20217 }, -- Kings
+    {}, -- Salvation (stacks separately on Forever)
+    { 19977, 19978, 19979, 27144 }, -- Light
+    { 20911, 20912, 20913, 20914, 27168 }, -- Sanctuary
 }
-local greater = {{25894,25918,27143},{25782,25916,27141},{25898},{},{25890,27145},{25899,27169}}
-local function learned(ids)
+
+local GREATER_RANKS = {
+    { 25894, 25918, 27143 }, -- Greater Wisdom
+    { 25782, 25916, 27141 }, -- Greater Might
+    { 25898 }, -- Greater Kings
+    {}, -- Greater Salvation
+    { 25890, 27145 }, -- Greater Light
+    { 25899, 27169 }, -- Greater Sanctuary
+}
+
+-- Devotion(1), Retribution(2), Concentration(3), Shadow(4), Frost(5), Fire(6).
+local AURA_RANKS = {
+    { 465, 10290, 643, 10291, 1032, 10292, 10293, 27149 },
+    { 7294, 10298, 10299, 10300, 10301, 27150 },
+    { 19746 },
+    { 19876, 19895, 19896, 27151 },
+    { 19888, 19897, 19898, 27152 },
+    { 19891, 19899, 19900, 27153 },
+}
+
+local COMBAT_PAUSED_EVENTS = {
+    "UNIT_AURA",
+    "UNIT_FLAGS",
+    "UNIT_CONNECTION",
+    "UNIT_PHASE",
+}
+
+local ALWAYS_ON_EVENTS = {
+    "PLAYER_ENTERING_WORLD",
+    "GROUP_ROSTER_UPDATE",
+    "SPELLS_CHANGED",
+    "PLAYER_REGEN_DISABLED",
+    "PLAYER_REGEN_ENABLED",
+    "PLAYER_LOGOUT",
+    "CHAT_MSG_ADDON",
+    "PLAYER_ALIVE",
+    "PLAYER_UNGHOST",
+}
+
+local roster = ns.roster
+local byName = ns.byName
+local byUnit = {}
+local memberPool = {}
+local dirty = {}
+local queue = {}
+local presentScratch = {}
+
+-- Battlegrounds and arenas hide other players' buffs from addons. There the
+-- last readable buff and our own casts stand in: memo[name] = { id, expires }.
+local memo = {}
+
+local full = false
+local pending = false
+local spellsDirty = false
+local rosterComplete = true
+local grouped = false
+local inPvP = false
+local aurasSecret = false
+local combatGated = false
+local alarm = nil
+local deadline = nil
+
+local aimName, aimAt, aimClick, aimBig
+
+local eventFrame = CreateFrame("Frame")
+
+-- Spell scanning ------------------------------------------------------------
+
+local function findLearnedRank(ids)
     for i = #ids, 1, -1 do
         local ok, known = pcall(C_SpellBook.IsSpellKnown, ids[i])
-        if D.sim or ok and known then
+        if ns.sim or (ok and known) then
             local info = C_Spell.GetSpellInfo(ids[i])
-            if info or not D.sim then return info, i end -- the simulation knows every spell
+            if info or not ns.sim then
+                return info, i
+            end
+        end
+    end
+    return nil, nil
+end
+
+-- A spell name only resolves once the spell is in the spellbook, covering
+-- Forever ranks missing from the static ID lists.
+local function findLearnedGreater(ids)
+    if not ids[1] then
+        return nil, nil
+    end
+    local baseInfo = C_Spell.GetSpellInfo(ids[1])
+    local known = findLearnedRank(ids)
+    if not known and baseInfo and baseInfo.name then
+        known = C_Spell.GetSpellInfo(baseInfo.name)
+    end
+    return known, baseInfo and baseInfo.name or nil
+end
+
+local function scanSpells()
+    spellsDirty = false
+    for i, ids in ipairs(AURA_RANKS) do
+        local spell, rank = findLearnedRank(ids)
+        local info = spell or C_Spell.GetSpellInfo(ids[1])
+        local entry = ns.auras[i]
+        if not entry then
+            entry = {}
+            ns.auras[i] = entry
+        end
+        entry.name = info and info.name or nil
+        entry.icon = info and info.iconID or nil
+        entry.rank = rank
+    end
+
+    for i, ids in ipairs(BLESSING_RANKS) do
+        local spell, rank = findLearnedRank(ids)
+        if spell then
+            local greaterInfo, greaterName = findLearnedGreater(GREATER_RANKS[i])
+            local entry = ns.spells[i]
+            if not entry then
+                entry = {}
+                ns.spells[i] = entry
+            end
+            entry.name = spell.name
+            entry.icon = spell.iconID
+            entry.rank = rank
+            entry.talent = 0
+            entry.greater = greaterInfo and greaterInfo.name or nil
+            entry.greaterIcon = greaterInfo and greaterInfo.iconID or nil
+            entry.greaterBuff = greaterName
+        else
+            ns.spells[i] = nil
         end
     end
 end
 
-D.auras = {}
-local auraRanks = {
-    {465,10290,643,10291,1032,10292,10293,27149},
-    {7294,10298,10299,10300,10301,27150}, {19746},
-    {19876,19895,19896,27151}, {19888,19897,19898,27152},
-    {19891,19899,19900,27153},
-}
--- A spell name only resolves once the spell is in the spellbook, which covers
--- Forever ranks missing from the ID lists.
-local function learnedGreater(ids)
-    if not ids[1] then return end
-    local info = C_Spell.GetSpellInfo(ids[1])
-    local known = learned(ids) or info and info.name and C_Spell.GetSpellInfo(info.name)
-    return known, info and info.name
-end
-local function scanSpells()
-    for i, ids in ipairs(auraRanks) do
-        local spell, rank = learned(ids)
-        local info = spell or C_Spell.GetSpellInfo(ids[1])
-        D.auras[i] = {name=info and info.name, icon=info and info.iconID, rank=rank}
-    end
-    for i, ids in ipairs(ranks) do
-        local spell, rank = learned(ids)
-        local big, bigName = learnedGreater(greater[i])
-        D.spells[i] = spell and {name=spell.name, icon=spell.iconID, rank=rank, talent=0,
-            greater=big and big.name, greaterIcon=big and big.iconID, greaterBuff=bigName} or nil
+ns.ScanSpells = scanSpells
+
+-- Roster & memo helpers -----------------------------------------------------
+
+local function setMemo(name, id, expires)
+    local entry = memo[name]
+    if entry then
+        entry.id = id
+        entry.expires = expires
+    else
+        memo[name] = { id = id, expires = expires }
     end
 end
 
-D.ScanSpells = scanSpells
+local function updateInstanceFlags()
+    local _, kind = IsInInstance()
+    inPvP = (kind == "pvp" or kind == "arena")
+    aurasSecret = C_Secrets ~= nil
+        and C_Secrets.ShouldAurasBeSecret ~= nil
+        and C_Secrets.ShouldAurasBeSecret() == true
+end
 
-local roster, byUnit, dirty, queue = {}, {}, {}, {}
-local full, pending, alarm, deadline, grouped
-local secret = issecretvalue or function() return false end
+local function acquireMember(index)
+    local member = memberPool[index]
+    if not member then
+        member = {}
+        memberPool[index] = member
+    end
+    return member
+end
 
-local function rebuild()
-    wipe(roster)
-    wipe(byUnit)
-    if D.sim then
-        for i, fake in ipairs(D.sim.members) do
-            local overrides = D.db.normal[fake.c]
-            local specific = overrides and overrides[fake.name]
-            local id = specific or D.db.assign[fake.c]
-            roster[i] = {name=fake.name, c=fake.c, id=id, specific=specific, spell=D.spells[id], fake=fake}
+local function rebuildRoster()
+    ns.Wipe(roster)
+    ns.Wipe(byName)
+    ns.Wipe(byUnit)
+    rosterComplete = true
+
+    if ns.sim then
+        for i, fake in ipairs(ns.sim.members) do
+            local overrides = ns.db.normal[fake.c]
+            local specific = overrides and overrides[fake.name] or nil
+            local blessingID = specific or ns.db.assign[fake.c]
+            local member = acquireMember(i)
+            member.unit = nil
+            member.name = fake.name
+            member.c = fake.c
+            member.id = blessingID
+            member.specific = specific
+            member.spell = ns.spells[blessingID]
+            member.fake = fake
+            member.state = nil
+            member.due = nil
+            roster[i] = member
+            byName[fake.name] = member
         end
         return
     end
-    local raid = IsInRaid()
-    for i = raid and 1 or 0, (raid and GetNumGroupMembers() or GetNumSubgroupMembers()) do
-        local unit = raid and "raid"..i or i == 0 and "player" or "party"..i
+
+    local isRaid = IsInRaid()
+    local first = isRaid and 1 or 0
+    local last = isRaid and GetNumGroupMembers() or GetNumSubgroupMembers()
+    local count = 0
+
+    for i = first, last do
+        local unit
+        if isRaid then
+            unit = "raid" .. i
+        elseif i == 0 then
+            unit = "player"
+        else
+            unit = "party" .. i
+        end
         local name = GetUnitName(unit, true)
         local _, token = UnitClass(unit)
-        local c = not secret(token) and classID[token]
-        if c and not secret(name) and name then
-            local overrides = D.db.normal[c]
-            local specific = overrides and overrides[name]
-            local id = specific or D.db.assign[c]
-            local m = {unit=unit, name=name, c=c, id=id, specific=specific, spell=D.spells[id]}
-            roster[#roster+1] = m
-            if m.spell then
-                byUnit[unit] = m
-                if name == D.me then byUnit.player = m end
+        local classIndex = (not ns.IsSecret(token)) and ns.CLASS_ID[token] or nil
+        if classIndex and not ns.IsSecret(name) and name and name ~= "" and name ~= UNKNOWN_NAME then
+            count = count + 1
+            local overrides = ns.db.normal[classIndex]
+            local specific = overrides and overrides[name] or nil
+            local blessingID = specific or ns.db.assign[classIndex]
+            local member = acquireMember(count)
+            member.unit = unit
+            member.name = name
+            member.c = classIndex
+            member.id = blessingID
+            member.specific = specific
+            member.spell = ns.spells[blessingID]
+            member.fake = nil
+            member.state = nil
+            member.due = nil
+            roster[count] = member
+            byName[name] = member
+            if member.spell then
+                byUnit[unit] = member
+                if name == ns.me then
+                    byUnit.player = member
+                end
             end
+        else
+            rosterComplete = false
         end
     end
 end
 
--- Unit checks can fail or return hidden values. Fall back instead of testing one.
-function D.Flag(check, unit, default)
-    local ok, value = pcall(check, unit)
-    if not ok or secret(value) then return default end
-    return value and true or false
-end
+-- Aura inspection -----------------------------------------------------------
 
--- Battlegrounds and arenas hide other players' buffs from addons. There the
--- last readable buff and our own casts stand in: memo[name] = {id, expires}.
-local memo, LENGTH = {}, 3600
-local function pvp()
-    local _, kind = IsInInstance()
-    return kind == "pvp" or kind == "arena"
-end
-
-local function inspect(m)
-    if m.fake then return m.fake.state or m.fake.buff == m.id and "ok" or "due" end
-    local u, spell, now = m.unit, m.spell, GetTime()
-    if D.Flag(UnitIsDeadOrGhost, u, false) then
-        memo[m.name] = nil
-        return "dead"
+local function evaluateAuraMatch(member, expiry, now)
+    if ns.IsSecret(expiry) or not expiry or expiry == 0 then
+        return "ok", nil
     end
-    if not D.Flag(UnitIsConnected, u, true) or not D.Flag(UnitIsVisible, u, true) then return "away" end
-    local hidden = m.name ~= D.me and pvp()
-        or C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret() == true
-    for i = 1, 255 do
-        local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, u, i, "HELPFUL")
-        if not ok or secret(a) then hidden = true break end
-        if not a then break end
-        if secret(a.name) then
+    setMemo(member.name, member.id, expiry)
+    local dueAt = expiry - ns.db.early
+    if dueAt > now then
+        return "ok", dueAt
+    end
+    return "due", nil
+end
+
+local function scanUnitAurasByName(unit, spell)
+    local getByName = C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName
+    if not getByName then
+        return nil, false
+    end
+    local ok, aura = pcall(getByName, unit, spell.name, "HELPFUL")
+    if not ok or ns.IsSecret(aura) then
+        return nil, true
+    end
+    if aura then
+        return aura, false
+    end
+    if spell.greaterBuff then
+        ok, aura = pcall(getByName, unit, spell.greaterBuff, "HELPFUL")
+        if not ok or ns.IsSecret(aura) then
+            return nil, true
+        end
+        if aura then
+            return aura, false
+        end
+    end
+    return false, false
+end
+
+local function scanUnitAurasByIndex(unit, spell)
+    local getByIndex = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
+    if not getByIndex then
+        return nil, true
+    end
+    local sawSecret = false
+    for i = 1, MAX_AURAS do
+        local ok, aura = pcall(getByIndex, unit, i, "HELPFUL")
+        if not ok or ns.IsSecret(aura) then
+            return nil, true
+        end
+        if not aura then
+            break
+        end
+        if ns.IsSecret(aura.name) then
+            sawSecret = true
+        elseif aura.name == spell.name or (spell.greaterBuff and aura.name == spell.greaterBuff) then
+            return aura, false
+        end
+    end
+    return nil, sawSecret
+end
+
+local function inspectMember(member, now)
+    if member.fake then
+        if member.fake.state then
+            return member.fake.state, nil
+        end
+        return (member.fake.buff == member.id) and "ok" or "due", nil
+    end
+
+    local unit = member.unit
+    local spell = member.spell
+    if ns.Flag(UnitIsDeadOrGhost, unit, false) then
+        memo[member.name] = nil
+        return "dead", nil
+    end
+    if not ns.Flag(UnitIsConnected, unit, true) or not ns.Flag(UnitIsVisible, unit, true) then
+        return "away", nil
+    end
+
+    local hidden = (member.name ~= ns.me and inPvP) or aurasSecret
+    local matchedAura = nil
+
+    if not hidden then
+        local direct, secretErr = scanUnitAurasByName(unit, spell)
+        if secretErr then
             hidden = true
-        elseif a.name == spell.name or (spell.greaterBuff and a.name == spell.greaterBuff) then
-            local expiry = a.expirationTime
-            if secret(expiry) or not expiry or expiry == 0 then return "ok" end
-            memo[m.name] = {id=m.id, expires=expiry}
-            local due = expiry - D.db.early
-            if due > now then return "ok", due end
-            return "due"
-        end
-    end
-    local last = memo[m.name]
-    if hidden and last and last.id == m.id then
-        local due = last.expires - D.db.early
-        if due > now then return "ok", due end
-    end
-    -- Hidden and nothing remembered still counts as missing: better to ask
-    -- once too often than to show nothing for the whole battleground.
-    if not hidden then memo[m.name] = nil end
-    return "due"
-end
-
--- Who the next blessing is for, from the card click or the cast itself.
-local aim
-function D.Aim(name, click, big)
-    aim = {name=name, at=GetTime(), click=click, big=big}
-end
-
-local function aimed(target, spellID)
-    if secret(target) or secret(spellID) then return end
-    for _, m in ipairs(roster) do
-        if m.name == target then return D.Aim(target) end
-    end
-end
-
-local function landed(spellID)
-    if not aim or GetTime() - aim.at > 2 then return end
-    local target
-    for _, m in ipairs(roster) do
-        if m.name == aim.name then target = m break end
-    end
-    if not target then return end
-    local id, big
-    if not secret(spellID) then
-        local info = C_Spell.GetSpellInfo(spellID)
-        for i, spell in pairs(D.spells) do
-            if info and (info.name == spell.name or info.name == spell.greaterBuff) then
-                id, big = i, info.name == spell.greaterBuff
+        elseif direct then
+            matchedAura = direct
+        elseif direct == nil then
+            matchedAura, secretErr = scanUnitAurasByIndex(unit, spell)
+            if secretErr then
+                hidden = true
             end
         end
-    end
-    -- The client can hide which spell it was. Right after a card click, trust the click.
-    if secret(spellID) and aim.click and GetTime() - aim.at <= 1 then
-        id, big = target.id, aim.big
-    end
-    if not id then return end
-    aim = nil
-    for _, m in ipairs(roster) do
-        if m == target or big and m.c == target.c and D.Flag(UnitIsVisible, m.unit, false)
-            and not D.Flag(UnitIsDeadOrGhost, m.unit, false) then
-            memo[m.name] = {id=id, expires=GetTime() + LENGTH}
-            dirty[m] = true
+    else
+        local aura, secretErr = scanUnitAurasByIndex(unit, spell)
+        if aura then
+            matchedAura = aura
+        elseif secretErr then
+            hidden = true
         end
     end
-    D.Schedule()
+
+    if matchedAura then
+        return evaluateAuraMatch(member, matchedAura.expirationTime, now)
+    end
+
+    local last = memo[member.name]
+    if hidden and last and last.id == member.id then
+        local dueAt = last.expires - ns.db.early
+        if dueAt > now then
+            return "ok", dueAt
+        end
+    end
+    -- Hidden with nothing remembered counts as missing so the card stays useful in BGs.
+    if not hidden then
+        memo[member.name] = nil
+    end
+    return "due", nil
+end
+
+-- Cast tracking (PvP / secret aura fallback) --------------------------------
+
+function ns.Aim(name, click, isGreater)
+    aimName = name
+    aimAt = GetTime()
+    aimClick = click
+    aimBig = isGreater
+end
+
+local function matchBlessingSpell(spellID)
+    if ns.IsSecret(spellID) then
+        return nil, false
+    end
+    local info = C_Spell and C_Spell.GetSpellInfo(spellID)
+    if not info then
+        return nil, false
+    end
+    for i, spell in pairs(ns.spells) do
+        if info.name == spell.name then
+            return i, false
+        end
+        if spell.greaterBuff and info.name == spell.greaterBuff then
+            return i, true
+        end
+    end
+    return nil, false
+end
+
+local function onSpellCastSent(target, spellID)
+    if ns.IsSecret(target) or not byName[target] then
+        return
+    end
+    -- Ignore non-blessing casts (heals, cleanses) so they never clobber aim.
+    if not ns.IsSecret(spellID) and not matchBlessingSpell(spellID) then
+        return
+    end
+    ns.Aim(target, false, false)
+end
+
+local function onSpellCastSucceeded(spellID)
+    local now = GetTime()
+    if not aimName or (now - aimAt) > AIM_TIMEOUT then
+        return
+    end
+    local target = byName[aimName]
+    if not target then
+        return
+    end
+
+    local blessingID, isGreater = matchBlessingSpell(spellID)
+    -- If the client hid which spell landed right after a card click, trust the click.
+    if not blessingID and ns.IsSecret(spellID) and aimClick and (now - aimAt) <= SECRET_CLICK_TIMEOUT then
+        blessingID = target.id
+        isGreater = aimBig
+    end
+    if not blessingID then
+        return
+    end
+
+    aimName = nil
+    local expires = now + MEMO_DURATION
+    for i = 1, #roster do
+        local member = roster[i]
+        local classCover = isGreater
+            and member.c == target.c
+            and ns.Flag(UnitIsVisible, member.unit, false)
+            and not ns.Flag(UnitIsDeadOrGhost, member.unit, false)
+        if member == target or classCover then
+            setMemo(member.name, blessingID, expires)
+            dirty[member] = true
+        end
+    end
+    ns.Schedule()
+end
+
+-- Coalesced refresh & expiry alarm ------------------------------------------
+
+local function onAlarm()
+    alarm = nil
+    deadline = nil
+    ns.Schedule()
+end
+
+local function pruneDepartedPeers()
+    if not rosterComplete then
+        return
+    end
+    ns.Wipe(presentScratch)
+    for i = 1, #roster do
+        presentScratch[roster[i].name] = true
+    end
+    for name in pairs(ns.peers) do
+        if not presentScratch[name] then
+            ns.peers[name] = nil
+        end
+    end
+    for i = 1, 3 do
+        if ns.judges[i] and not presentScratch[ns.judges[i]] then
+            ns.judges[i] = nil
+        end
+    end
 end
 
 local function refresh()
     pending = false
-    if InCombatLockdown() then return end
+    if InCombatLockdown() then
+        return
+    end
+    updateInstanceFlags()
     if full then
-        rebuild()
-        local present = {}
-        for _, m in ipairs(roster) do present[m.name] = true end
-        for name in pairs(D.peers) do
-            if not present[name] then D.peers[name] = nil end
-        end
-        for i=1,3 do
-            if not present[D.judges[i]] then D.judges[i]=nil end
-        end
+        rebuildRoster()
+        pruneDepartedPeers()
     end
-    wipe(queue)
-    local nextDue, now, tracked = nil, GetTime(), 0
-    for _, m in ipairs(roster) do
-        if m.spell then
+
+    ns.Wipe(queue)
+    local nextDue = nil
+    local now = GetTime()
+    local tracked = 0
+
+    for i = 1, #roster do
+        local member = roster[i]
+        if member.spell then
             tracked = tracked + 1
-            if full or dirty[m] or (m.due and m.due <= now) then
-                local ok, state, due = pcall(inspect, m)
-                m.state, m.due = ok and state or "unknown", due
+            if full or dirty[member] or (member.due and member.due <= now) then
+                local ok, state, dueAt = pcall(inspectMember, member, now)
+                member.state = ok and state or "unknown"
+                member.due = dueAt
             end
-            if m.state == "due" then queue[#queue+1] = m end
-            if m.due and (not nextDue or m.due < nextDue) then nextDue = m.due end
+            if member.state == "due" then
+                queue[#queue + 1] = member
+            end
+            if member.due and (not nextDue or member.due < nextDue) then
+                nextDue = member.due
+            end
         end
     end
-    wipe(dirty)
+
+    ns.Wipe(dirty)
     full = false
+
     if deadline ~= nextDue then
-        if alarm then alarm:Cancel() end
-        deadline, alarm = nextDue, nil
+        if alarm then
+            alarm:Cancel()
+        end
+        deadline = nextDue
+        alarm = nil
         if nextDue then
-            alarm = C_Timer.NewTimer(math.max(.05, nextDue-now), function()
-                alarm, deadline = nil, nil
-                D.Schedule()
-            end)
+            alarm = C_Timer.NewTimer(max(MIN_ALARM_DELAY, nextDue - now), onAlarm)
         end
     end
-    D.Render(queue, roster, tracked)
+
+    ns.PlanWindow.FlushPendingOpen()
+    ns.Card.Render(queue, tracked)
+    ns.PlanWindow.Render(roster)
 end
 
-function D.Schedule()
-    if pending or InCombatLockdown() then return end
+function ns.Schedule()
+    if pending or InCombatLockdown() then
+        return
+    end
     pending = true
-    C_Timer.After(.08, refresh)
+    C_Timer.After(COALESCE_DELAY, refresh)
 end
 
-function D.Refresh()
+function ns.Refresh()
     full = true
-    D.Schedule()
+    ns.Schedule()
 end
 
-local frame = CreateFrame("Frame")
-frame:RegisterEvent("PLAYER_LOGIN")
-local function groupChanged()
+-- Combat event gating & group lifecycle -------------------------------------
+
+local function registerUnitTrackingEvents()
+    for i = 1, #COMBAT_PAUSED_EVENTS do
+        eventFrame:RegisterEvent(COMBAT_PAUSED_EVENTS[i])
+    end
+    eventFrame:RegisterEvent("UNIT_HEALTH")
+    combatGated = false
+end
+
+local function pauseCombatUnitEvents()
+    if combatGated then
+        return
+    end
+    for i = 1, #COMBAT_PAUSED_EVENTS do
+        eventFrame:UnregisterEvent(COMBAT_PAUSED_EVENTS[i])
+    end
+    -- In PvE raids auras are readable after combat, so UNIT_HEALTH isn't needed in combat.
+    if not (inPvP or aurasSecret) then
+        eventFrame:UnregisterEvent("UNIT_HEALTH")
+    end
+    combatGated = true
+end
+
+local function onGroupChanged()
     local inGroup = IsInGroup()
-    if inGroup then D.StopSim() end
+    if inGroup then
+        ns.Sim.Stop()
+    end
     if inGroup and not grouped then
-        D.Request()
-        D.Broadcast()
+        ns.Sync.Request()
+        ns.Sync.Broadcast()
     elseif not inGroup and grouped then
-        wipe(D.peers)
+        ns.Wipe(ns.peers)
+        ns.Judgements.Clear()
+        ns.Sync.ClearSession()
+        ns.Wipe(memo)
     end
     grouped = inGroup
 end
 
-frame:SetScript("OnEvent", function(self, event, unit, ...)
-    if event == "PLAYER_LOGIN" then
-        self:UnregisterEvent(event)
-        if select(2, UnitClass("player")) ~= "PALADIN" then return end
-        if C_AddOns and C_AddOns.IsAddOnLoaded("PallyPower") then
-            print(D.TAG.."Paused. Disable PallyPower locally and reload to avoid sending two sets of assignments.")
-            return
-        end
-        if not DaddyPowerDB then
-            print(D.TAG.."Open /dp to choose your blessings or wait for raid assignments.")
-        end
-        DaddyPowerDB = DaddyPowerDB or {}
-        D.db = DaddyPowerDB
-        for key, value in pairs({assign={},normal={},locked=false,scale=1,minimap=true,
-            free=false,solo=true,early=0}) do
-            if D.db[key] == nil then D.db[key] = value end
-        end
-        D.me = GetUnitName("player",true) or UnitName("player")
-        scanSpells()
-        if not D.auras[D.db.aura] then D.db.aura = nil end -- Sanctity Aura is not in Forever
-        D.Theme.Load()
-        D.SyncInit()
-        D.SettingsInit()
-        for _, name in ipairs({"PLAYER_ENTERING_WORLD","GROUP_ROSTER_UPDATE","SPELLS_CHANGED",
-            "PLAYER_REGEN_ENABLED","PLAYER_LOGOUT","CHAT_MSG_ADDON","UNIT_AURA","UNIT_FLAGS","UNIT_CONNECTION",
-            "UNIT_HEALTH","UNIT_SPELLCAST_SENT","UNIT_SPELLCAST_SUCCEEDED","PLAYER_ALIVE","PLAYER_UNGHOST","UNIT_PHASE"}) do self:RegisterEvent(name) end
-        SLASH_DADDYPOWER1, SLASH_DADDYPOWER2 = "/dp", "/daddypower"
-        SlashCmdList.DADDYPOWER = function(msg)
-            if msg == "settings" then D.OpenSettings()
-            elseif msg == "sim" then
-                if D.sim then D.StopSim() else
-                    D.StartSim()
-                    if D.sim and not D.OverviewShown() then D.ToggleOverview() end
-                end
-            elseif msg == "sync" then D.Request() D.Broadcast()
-            else D.ToggleOverview() end
-        end
-        groupChanged()
-    elseif event == "PLAYER_LOGOUT" then
-        return D.StopSim() -- before saved variables are written
-    elseif event == "CHAT_MSG_ADDON" then
-        return D.Receive(unit, ...)
-    elseif event == "UNIT_SPELLCAST_SENT" then
-        local target, _, spellID = ...
-        if unit == "player" and not D.sim then aimed(target, spellID) end
-        return
-    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-        if not secret(unit) and unit == "player" and not D.sim then landed((select(2, ...))) end
-        return
-    elseif event:sub(1,5) == "UNIT_" then
-        if secret(unit) then return end
-        local m = byUnit[unit]
-        if not m then return end
-        if InCombatLockdown() then
-            -- A death we cannot read back later still costs the blessing.
-            if event == "UNIT_HEALTH" and memo[m.name] and D.Flag(UnitIsDeadOrGhost, unit, false) then
-                memo[m.name] = nil
+-- Slash commands ------------------------------------------------------------
+
+local function handleSlash(msg)
+    local cmd = ns.Trim(msg):lower()
+    if cmd == "settings" then
+        ns.Settings.Open()
+    elseif cmd == "sim" then
+        if ns.sim then
+            ns.Sim.Stop()
+        else
+            ns.Sim.Start()
+            if ns.sim and not ns.PlanWindow.IsShown() then
+                ns.PlanWindow.Toggle()
             end
+        end
+    elseif cmd == "sync" then
+        ns.Sync.Request()
+        ns.Sync.Broadcast()
+    else
+        ns.PlanWindow.Toggle()
+    end
+end
+
+-- Event handlers ------------------------------------------------------------
+
+local function onUnitStateEvent(event, unit)
+    if ns.IsSecret(unit) then
+        return
+    end
+    local member = byUnit[unit]
+    if not member then
+        return
+    end
+    if InCombatLockdown() then
+        -- In PvP/secret-aura instances a combat death invalidates memoized buffs.
+        if event == "UNIT_HEALTH"
+            and (inPvP or aurasSecret)
+            and memo[member.name]
+            and ns.Flag(UnitIsDeadOrGhost, unit, false)
+        then
+            memo[member.name] = nil
+        end
+        return
+    end
+    if event == "UNIT_HEALTH" then
+        local isDead = UnitIsDeadOrGhost(unit)
+        if ns.IsSecret(isDead) or (isDead and true or false) == (member.state == "dead") then
             return
         end
-        if event == "UNIT_HEALTH" then
-            local dead = UnitIsDeadOrGhost(unit)
-            if secret(dead) or dead == (m.state == "dead") then return end
-        end
-        dirty[m] = true
-        return D.Schedule()
-    elseif event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
-        D.me = GetUnitName("player",true) or D.me
-        groupChanged()
-    elseif event == "SPELLS_CHANGED" or event == "PLAYER_REGEN_ENABLED" then
-        if not InCombatLockdown() then scanSpells() end
     end
-    D.Refresh()
+    dirty[member] = true
+    ns.Schedule()
+end
+
+local function registerPlayerCastEvent(event)
+    if eventFrame.RegisterUnitEvent then
+        eventFrame:RegisterUnitEvent(event, "player")
+    else
+        eventFrame:RegisterEvent(event)
+    end
+end
+
+local function onPlayerLogin(self)
+    self:UnregisterEvent("PLAYER_LOGIN")
+    if select(2, UnitClass("player")) ~= "PALADIN" then
+        return
+    end
+    if C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("PallyPower") then
+        ns.Print("Paused. Disable PallyPower locally and reload to avoid sending two sets of assignments.")
+        return
+    end
+    if not DaddyPowerDB then
+        ns.Print("Open /dp to choose your blessings or wait for raid assignments.")
+    end
+
+    DaddyPowerDB = DaddyPowerDB or {}
+    ns.db = DaddyPowerDB
+    ns.db.assign = ns.db.assign or {}
+    ns.db.normal = ns.db.normal or {}
+    for key, value in pairs(ns.DEFAULTS) do
+        if ns.db[key] == nil then
+            ns.db[key] = value
+        end
+    end
+    if ns.db.minimap == nil then
+        ns.db.minimap = { hide = false }
+    end
+
+    ns.me = GetUnitName("player", true) or UnitName("player")
+    updateInstanceFlags()
+    scanSpells()
+    if ns.db.aura and not ns.auras[ns.db.aura] then
+        ns.db.aura = nil -- Sanctity Aura is not in Forever
+    end
+
+    ns.Theme.Load()
+    ns.Sync.Init()
+    ns.Minimap.Init()
+    ns.Settings.Init()
+
+    for i = 1, #ALWAYS_ON_EVENTS do
+        self:RegisterEvent(ALWAYS_ON_EVENTS[i])
+    end
+    registerUnitTrackingEvents()
+    registerPlayerCastEvent("UNIT_SPELLCAST_SENT")
+    registerPlayerCastEvent("UNIT_SPELLCAST_SUCCEEDED")
+
+    SLASH_DADDYPOWER1 = "/dp"
+    SLASH_DADDYPOWER2 = "/daddypower"
+    SlashCmdList.DADDYPOWER = handleSlash
+
+    onGroupChanged()
+    ns.Refresh()
+end
+
+local handlers = {
+    PLAYER_LOGIN = function(self)
+        onPlayerLogin(self)
+    end,
+    PLAYER_LOGOUT = function()
+        ns.Sim.Stop(true) -- restore real plan before SavedVariables write
+    end,
+    CHAT_MSG_ADDON = function(_, ...)
+        ns.Sync.Receive(...)
+    end,
+    UNIT_SPELLCAST_SENT = function(_, unit, target, _, spellID)
+        if unit == "player" and not ns.sim then
+            onSpellCastSent(target, spellID)
+        end
+    end,
+    UNIT_SPELLCAST_SUCCEEDED = function(_, unit, _, spellID)
+        if not ns.IsSecret(unit) and unit == "player" and not ns.sim then
+            onSpellCastSucceeded(spellID)
+        end
+    end,
+    UNIT_AURA = function(_, unit)
+        onUnitStateEvent("UNIT_AURA", unit)
+    end,
+    UNIT_FLAGS = function(_, unit)
+        onUnitStateEvent("UNIT_FLAGS", unit)
+    end,
+    UNIT_CONNECTION = function(_, unit)
+        onUnitStateEvent("UNIT_CONNECTION", unit)
+    end,
+    UNIT_HEALTH = function(_, unit)
+        onUnitStateEvent("UNIT_HEALTH", unit)
+    end,
+    UNIT_PHASE = function(_, unit)
+        onUnitStateEvent("UNIT_PHASE", unit)
+    end,
+    GROUP_ROSTER_UPDATE = function()
+        ns.me = GetUnitName("player", true) or ns.me
+        onGroupChanged()
+        ns.Refresh()
+    end,
+    PLAYER_ENTERING_WORLD = function()
+        ns.me = GetUnitName("player", true) or ns.me
+        updateInstanceFlags()
+        onGroupChanged()
+        ns.Refresh()
+    end,
+    SPELLS_CHANGED = function()
+        if InCombatLockdown() then
+            spellsDirty = true
+            return
+        end
+        scanSpells()
+        ns.Refresh()
+    end,
+    PLAYER_REGEN_DISABLED = function()
+        pauseCombatUnitEvents()
+    end,
+    PLAYER_REGEN_ENABLED = function()
+        registerUnitTrackingEvents()
+        if spellsDirty then
+            scanSpells()
+        end
+        ns.Refresh()
+    end,
+    PLAYER_ALIVE = function()
+        ns.Refresh()
+    end,
+    PLAYER_UNGHOST = function()
+        ns.Refresh()
+    end,
+}
+
+eventFrame:RegisterEvent("PLAYER_LOGIN")
+eventFrame:SetScript("OnEvent", function(self, event, ...)
+    local handler = handlers[event]
+    if handler then
+        handler(self, ...)
+    end
 end)

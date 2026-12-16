@@ -4,7 +4,9 @@ from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED, ZipFile
 
 toc = Path("DaddyPower.toc")
-files = [toc.name] + [line for line in toc.read_text().splitlines() if line and not line.startswith("#")]
+files = [toc.name, "Bindings.xml"] + [
+    line for line in toc.read_text().splitlines() if line and not line.startswith("#")
+]
 for folder in ("Media", "Libs"):
     files += sorted(str(path) for path in Path(folder).rglob("*") if path.is_file())
 ElementTree.parse("Bindings.xml")

@@ -8,12 +8,18 @@ local Theme = ns.Theme
 local W = {}
 ns.W = W
 
+local floor = math.floor
+local max = math.max
+local pairs = pairs
+local pcall = pcall
+local type = type
+local unpack = unpack
+
 W.TITLE_BAR_HEIGHT = 26
 local ICON_BASE = "Interface\\AddOns\\DaddyPower\\Media\\icons\\"
 W.ICONS = {
     close = ICON_BASE .. "close",
     down = ICON_BASE .. "down",
-    grid = ICON_BASE .. "grid",
     settings = ICON_BASE .. "settings",
     sync = ICON_BASE .. "sync",
 }
@@ -34,19 +40,35 @@ local function disablePixelSnap(tex)
     end
 end
 
-function W.PixelSize(frame)
+local cachedPerfectPixel
+local displayWatcher
+
+local function refreshPhysicalHeight()
     local _, ph
     if GetPhysicalScreenSize then
         _, ph = GetPhysicalScreenSize()
     end
-    local perfect = (ph and ph > 0) and (768 / ph) or 1
+    cachedPerfectPixel = (ph and ph > 0) and (768 / ph) or 1
+end
+
+function W.PixelSize(frame)
+    if not cachedPerfectPixel then
+        refreshPhysicalHeight()
+        if not displayWatcher and CreateFrame then
+            displayWatcher = CreateFrame("Frame")
+            if displayWatcher.RegisterEvent and displayWatcher.SetScript then
+                displayWatcher:RegisterEvent("DISPLAY_SIZE_CHANGED")
+                displayWatcher:SetScript("OnEvent", refreshPhysicalHeight)
+            end
+        end
+    end
     local es = (frame and frame.GetEffectiveScale and frame:GetEffectiveScale())
         or (UIParent and UIParent.GetEffectiveScale and UIParent:GetEffectiveScale())
         or 1
     if type(es) ~= "number" or es <= 0 then
         es = 1
     end
-    return perfect / es
+    return cachedPerfectPixel / es
 end
 
 local function makeSolid(parent, layer, color, sublevel)
@@ -65,20 +87,34 @@ local function raiseAbove(parent, delta)
     return child
 end
 
+local function makeBorderStrip(frame, layer, sublevel, r, g, b, a)
+    local t = frame:CreateTexture(nil, layer, nil, sublevel)
+    t:SetColorTexture(r, g, b, a)
+    disablePixelSnap(t)
+    return t
+end
+
+local function borderSetColor(self, nr, ng, nb, na)
+    if type(nr) == "table" then
+        nr, ng, nb, na = nr[1], nr[2], nr[3], nr[4]
+    end
+    na = na or 1
+    self.top:SetColorTexture(nr, ng, nb, na)
+    self.bottom:SetColorTexture(nr, ng, nb, na)
+    self.left:SetColorTexture(nr, ng, nb, na)
+    self.right:SetColorTexture(nr, ng, nb, na)
+end
+
 function W.Border(frame, color, layer, sublevel)
     local c = color or Theme.border
     local r, g, b, a = c[1], c[2], c[3], c[4] or 1
     layer = layer or "BORDER"
     sublevel = sublevel or 0
 
-    local function strip()
-        local t = frame:CreateTexture(nil, layer, nil, sublevel)
-        t:SetColorTexture(r, g, b, a)
-        disablePixelSnap(t)
-        return t
-    end
-
-    local top, bottom, left, right = strip(), strip(), strip(), strip()
+    local top = makeBorderStrip(frame, layer, sublevel, r, g, b, a)
+    local bottom = makeBorderStrip(frame, layer, sublevel, r, g, b, a)
+    local left = makeBorderStrip(frame, layer, sublevel, r, g, b, a)
+    local right = makeBorderStrip(frame, layer, sublevel, r, g, b, a)
     local lastPx
 
     local function snap()
@@ -114,18 +150,13 @@ function W.Border(frame, color, layer, sublevel)
         frame:HookScript("OnSizeChanged", snap)
     end
 
-    local border = { top = top, bottom = bottom, left = left, right = right }
-    function border:SetColor(nr, ng, nb, na)
-        if type(nr) == "table" then
-            nr, ng, nb, na = nr[1], nr[2], nr[3], nr[4]
-        end
-        na = na or 1
-        top:SetColorTexture(nr, ng, nb, na)
-        bottom:SetColorTexture(nr, ng, nb, na)
-        left:SetColorTexture(nr, ng, nb, na)
-        right:SetColorTexture(nr, ng, nb, na)
-    end
-    return border
+    return {
+        top = top,
+        bottom = bottom,
+        left = left,
+        right = right,
+        SetColor = borderSetColor,
+    }
 end
 
 local function setBorderColor(target, r, g, b, a)
@@ -310,9 +341,11 @@ local function paintTile(b)
         icon:SetDesaturated(true)
         icon:SetAlpha(b.faint and 0.35 or 0.6)
     end
-    b.bar:SetColorTexture(a[1], a[2], a[3], 1)
+    if b.selected then
+        b.bar:SetColorTexture(a[1], a[2], a[3], 1)
+        b.wash:SetColorTexture(a[1], a[2], a[3], 0.16)
+    end
     b.bar:SetShown(b.selected)
-    b.wash:SetColorTexture(a[1], a[2], a[3], 0.16)
     b.wash:SetShown(b.selected)
     if b.selected then
         b.border:SetColor(a[1], a[2], a[3], 1)
@@ -325,10 +358,70 @@ local function paintTile(b)
     end
 end
 
+local function tilePostClick(self, mouse, down)
+    if not down and self._onClick then
+        self._onClick(self, mouse)
+    end
+end
+
+local function tileOnEnter(self)
+    self.hover = true
+    paintTile(self)
+    if self._onTip then
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        self._onTip(self)
+        GameTooltip:Show()
+    end
+end
+
+local function tileOnLeave(self)
+    self.hover = false
+    paintTile(self)
+    GameTooltip:Hide()
+end
+
+local function tileSetState(self, selected, disabled)
+    selected = selected == true
+    disabled = disabled == true
+    if selected == self.selected and disabled == self.disabled and self.painted then
+        return
+    end
+    self.selected, self.disabled, self.painted = selected, disabled, true
+    paintTile(self)
+end
+
+local function tileSetPip(self, color)
+    if color == self.pipColor then
+        return
+    end
+    self.pipColor = color
+    self.pip:SetShown(color ~= nil)
+    self.pipEdge:SetShown(color ~= nil)
+    if color then
+        self.pip:SetColorTexture(color[1], color[2], color[3], 1)
+    end
+end
+
+local function tileSetEdge(self, r, g, b2, a)
+    if r then
+        local edge = self.edge
+        if edge then
+            edge[1], edge[2], edge[3], edge[4] = r, g, b2, a
+        else
+            self.edge = { r, g, b2, a }
+        end
+    else
+        self.edge = nil
+    end
+    paintTile(self)
+end
+
 function W.Tile(parent, size, onClick, onTip, secure)
     local b = CreateFrame("Button", nil, parent, secure and "SecureActionButtonTemplate" or nil)
     b:SetSize(size, size)
     b.selected, b.disabled, b.hover = false, false, false
+    b._onClick = onClick
+    b._onTip = onTip
     makeSolid(b, "BACKGROUND", Theme.input)
 
     b.icon = b:CreateTexture(nil, "ARTWORK")
@@ -361,51 +454,17 @@ function W.Tile(parent, size, onClick, onTip, secure)
 
     if secure then
         b:RegisterForClicks("AnyDown", "AnyUp")
-        b:SetScript("PostClick", function(self, mouse, down)
-            if not down then onClick(self, mouse) end
-        end)
+        b:SetScript("PostClick", tilePostClick)
     else
         b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         b:SetScript("OnClick", onClick)
     end
-    b:SetScript("OnEnter", function(self)
-        self.hover = true
-        paintTile(self)
-        if onTip then
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            onTip(self)
-            GameTooltip:Show()
-        end
-    end)
-    b:SetScript("OnLeave", function(self)
-        self.hover = false
-        paintTile(self)
-        GameTooltip:Hide()
-    end)
+    b:SetScript("OnEnter", tileOnEnter)
+    b:SetScript("OnLeave", tileOnLeave)
 
-    function b:SetState(selected, disabled)
-        selected, disabled = selected == true, disabled == true
-        if selected == self.selected and disabled == self.disabled and self.painted then
-            return
-        end
-        self.selected, self.disabled, self.painted = selected, disabled, true
-        paintTile(self)
-    end
-    function b:SetPip(color)
-        if color == self.pipColor then
-            return
-        end
-        self.pipColor = color
-        self.pip:SetShown(color ~= nil)
-        self.pipEdge:SetShown(color ~= nil)
-        if color then
-            self.pip:SetColorTexture(color[1], color[2], color[3], 1)
-        end
-    end
-    function b:SetEdge(r, g, b2, a)
-        self.edge = r and { r, g, b2, a } or nil
-        paintTile(self)
-    end
+    b.SetState = tileSetState
+    b.SetPip = tileSetPip
+    b.SetEdge = tileSetEdge
     b.Repaint = paintTile
     tiles[b] = true
     paintTile(b)
@@ -486,7 +545,7 @@ function W.GlyphButton(parent, iconPath, size, onClick, tip, bare)
 
     local holder = raiseAbove(btn, 3)
     local tex = holder:CreateTexture(nil, "OVERLAY")
-    local glyph = math.floor(size * 0.55 + 0.5)
+    local glyph = floor(size * 0.55 + 0.5)
     tex:SetSize(glyph, glyph)
     tex:SetPoint("CENTER")
     tex:SetTexture(iconPath)
@@ -620,14 +679,14 @@ function W.Slider(parent, label, minVal, maxVal, step, formatFn, onChange)
     local function syncVisual(v)
         local frac = (v - minVal) / (maxVal - minVal)
         local tw = track:GetWidth() or 300
-        fill:SetWidth(math.max(1, math.floor((tw - 2) * frac + 0.5)))
+        fill:SetWidth(max(1, floor((tw - 2) * frac + 0.5)))
         fill:SetColorTexture(Theme.accent[1], Theme.accent[2], Theme.accent[3], 0.85)
         valText:SetText(formatFn(v))
     end
 
     local ready = false
     slider:SetScript("OnValueChanged", function(_, v)
-        v = math.floor(v / step + 0.5) * step
+        v = floor(v / step + 0.5) * step
         syncVisual(v)
         if ready then
             onChange(v)

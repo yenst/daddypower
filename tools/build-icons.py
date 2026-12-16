@@ -42,12 +42,6 @@ def round_cap(d, pts, width=W):
         d.ellipse([x - r, y - r, x + r, y + r], fill=WHITE)
 
 
-def grid(d, _):
-    for x in (44, 140):
-        for y in (44, 140):
-            d.rounded_rectangle([x, y, x + 72, y + 72], radius=14, fill=WHITE)
-
-
 def gear(d, _):
     c = S / 2
     for i in range(8):
@@ -102,7 +96,6 @@ def logo():
 if __name__ == "__main__":
     save_glyph("close", lambda d, _: (round_cap(d, [(64, 64), (192, 192)]), round_cap(d, [(192, 64), (64, 192)])))
     save_glyph("down", lambda d, _: round_cap(d, [(56, 94), (128, 166), (200, 94)]))
-    save_glyph("grid", grid)
     save_glyph("settings", gear)
     save_glyph("sync", sync)
     logo()

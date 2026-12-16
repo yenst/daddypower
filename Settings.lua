@@ -1,140 +1,154 @@
-local _, D = ...
-local Theme, W = D.Theme, D.W
-local panel, categoryID, launcher
+local ADDON, ns = ...
+
+-- Native Blizzard Settings canvas panel for DaddyPower.
+local Theme = ns.Theme
+local W = ns.W
+local SettingsUI = {}
+ns.Settings = SettingsUI
+
+local floor = math.floor
+local unpack = unpack
+
+local panel
+local categoryID
 local refreshers = {}
 
--- Minimap button through LibDataBroker + LibDBIcon, like our other addons.
-local function createLauncher()
-    if type(D.db.minimap) ~= "table" then
-        D.db.minimap = { hide = D.db.minimap == false }
-    end
-    D.db.angle = nil
-    local ldb = LibStub and LibStub("LibDataBroker-1.1", true)
-    launcher = LibStub and LibStub("LibDBIcon-1.0", true)
-    if not (ldb and launcher) then
-        launcher = nil
-        return
-    end
-    local object = ldb:NewDataObject("DaddyPower", {
-        type = "launcher",
-        text = D.TITLE,
-        icon = D.ICON,
-        OnClick = function(_, button)
-            if button == "RightButton" then D.OpenSettings() else D.ToggleOverview() end
-        end,
-        OnTooltipShow = function(tooltip)
-            tooltip:AddLine(D.TITLE, 1, 1, 1)
-            tooltip:AddLine("Left-click: Assignments", 0.75, 0.75, 0.75)
-            tooltip:AddLine("Right-click: Settings", 0.75, 0.75, 0.75)
-        end,
-    })
-    launcher:Register("DaddyPower", object, D.db.minimap)
-end
-
-local function setMinimap(show)
-    D.db.minimap.hide = not show
-    if launcher then
-        if show then launcher:Show("DaddyPower") else launcher:Hide("DaddyPower") end
-    end
-end
-
-local function header(text, y)
+local function addHeader(text, y)
     local label = W.Text(panel, 12, Theme.accent)
     label:SetPoint("TOPLEFT", 16, -y)
     label:SetText(text)
+
     local line = W.Line(panel)
     line:SetPoint("TOPLEFT", 16, -y - 18)
     line:SetPoint("TOPRIGHT", -16, -y - 18)
-    refreshers[#refreshers + 1] = function() label:SetTextColor(unpack(Theme.accent)) end
+
+    refreshers[#refreshers + 1] = function()
+        label:SetTextColor(unpack(Theme.accent))
+    end
 end
 
-local function toggle(key, text, y, set)
-    local box = W.Toggle(panel, text, function()
-        if key == "sim" then return D.sim ~= nil end
-        if key == "minimap" then return not D.db.minimap.hide end
-        return D.db[key]
-    end, set or function(value)
-        D.db[key] = value
-        D.Refresh()
+local function addToggle(key, text, y, getter, setter)
+    local box = W.Toggle(panel, text, getter or function()
+        return ns.db[key]
+    end, setter or function(value)
+        ns.db[key] = value
     end)
     box:SetPoint("TOPLEFT", 14, -y)
-    refreshers[#refreshers + 1] = function() box:Update() end
+    refreshers[#refreshers + 1] = function()
+        box:Update()
+    end
 end
 
-local function slider(key, text, y, low, high, step, multiplier, suffix)
+local function addSlider(key, text, y, low, high, step, multiplier, suffix, onChanged)
     local bar = W.Slider(panel, text, low, high, step, function(value)
-        return math.floor(value + 0.5) .. suffix
+        return floor(value + 0.5) .. suffix
     end, function(value)
-        D.db[key] = value / multiplier
-        D.Refresh()
+        ns.db[key] = value / multiplier
+        if onChanged then
+            onChanged()
+        end
     end)
     bar:SetPoint("TOPLEFT", 18, -y)
-    refreshers[#refreshers + 1] = function() bar:SetValue(D.db[key] * multiplier) end
+    refreshers[#refreshers + 1] = function()
+        bar:SetValue(ns.db[key] * multiplier)
+    end
 end
 
-local function refresh()
-    for i = 1, #refreshers do refreshers[i]() end
+local function refreshControls()
+    for i = 1, #refreshers do
+        refreshers[i]()
+    end
 end
 
 local function populate()
     local logo = panel:CreateTexture(nil, "ARTWORK")
-    logo:SetTexture(D.LOGO)
+    logo:SetTexture(ns.LOGO)
     logo:SetSize(48, 48)
     logo:SetPoint("TOPLEFT", 14, -4)
+
     local title = W.Text(panel, 18, Theme.accent)
     title:SetPoint("LEFT", logo, "RIGHT", 8, 0)
-    title:SetText(D.TITLE)
-    refreshers[#refreshers + 1] = function() title:SetTextColor(unpack(Theme.accent)) end
+    title:SetText(ns.TITLE)
+    refreshers[#refreshers + 1] = function()
+        title:SetTextColor(unpack(Theme.accent))
+    end
+
     local version = W.Text(panel, 11, Theme.dim)
     version:SetPoint("LEFT", title, "RIGHT", 8, -2)
-    version:SetText("v" .. (C_AddOns and C_AddOns.GetAddOnMetadata("DaddyPower", "Version") or ""))
+    local metaVersion = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version") or ""
+    version:SetText("v" .. metaVersion)
 
-    header("Blessing card", 56)
-    toggle("locked", "Lock position", 84)
-    toggle("solo", "Show while solo", 110)
-    toggle("minimap", "Show minimap button", 136, setMinimap)
-    slider("scale", "Scale", 174, 60, 160, 5, 100, "%")
-    slider("early", "Ask for a rebuff before it expires", 220, 0, 120, 5, 1, " sec")
+    addHeader("Blessing card", 56)
+    addToggle("locked", "Lock position", 84)
+    addToggle("solo", "Show while solo", 110, nil, function(value)
+        ns.db.solo = value
+        ns.Schedule()
+    end)
+    addToggle("minimap", "Show minimap button", 136, ns.Minimap.IsShown, ns.Minimap.SetShown)
+    addSlider("scale", "Scale", 174, 60, 160, 5, 100, "%", ns.Schedule)
+    addSlider("early", "Ask for a rebuff before it expires", 220, 0, 120, 5, 1, " sec", ns.Refresh)
 
-    header("PallyPower sync", 276)
-    toggle("free", "Let any group member change my assignments", 304, function(value)
-        D.db.free = value
-        D.Broadcast()
+    addHeader("PallyPower sync", 276)
+    addToggle("free", "Let any group member change my assignments", 304, nil, function(value)
+        ns.db.free = value
+        ns.Sync.Broadcast()
     end)
     local note = W.Text(panel, 11, Theme.muted)
     note:SetPoint("TOPLEFT", 18, -332)
     note:SetText("Leaders and assistants can always assign you. Blessings and auras sync with PallyPower users.")
 
-    header("Simulation", 364)
-    toggle("sim", "Simulate a 40-player raid", 392, function(value)
-        if value then D.StartSim() else D.StopSim() end
+    addHeader("Simulation", 364)
+    addToggle("sim", "Simulate a 40-player raid", 392, function()
+        return ns.sim ~= nil
+    end, function(value)
+        if value then
+            ns.Sim.Start()
+        else
+            ns.Sim.Stop()
+        end
     end)
     local about = W.Text(panel, 11, Theme.muted)
     about:SetPoint("TOPLEFT", 18, -420)
     about:SetText("Practice with five pretend Paladins. Nothing is cast or sent, and your real plan comes back after.")
 
-    local open = W.Button(panel, "Open assignments", 130, 24, function() D.ToggleOverview() end)
-    open:SetPoint("TOPLEFT", 16, -452)
-    local reset = W.Button(panel, "Reset card position", 130, 24, function() D.ResetCard() end)
-    reset:SetPoint("LEFT", open, "RIGHT", 8, 0)
+    local openBtn = W.Button(panel, "Open assignments", 130, 24, function()
+        ns.PlanWindow.Toggle()
+    end)
+    openBtn:SetPoint("TOPLEFT", 16, -452)
+
+    local resetBtn = W.Button(panel, "Reset card position", 130, 24, function()
+        ns.Card.ResetPosition()
+    end)
+    resetBtn:SetPoint("LEFT", openBtn, "RIGHT", 8, 0)
+
     local keys = W.Text(panel, 11, Theme.dim)
     keys:SetPoint("TOPLEFT", 18, -488)
     keys:SetText("/dp opens assignments. Key bindings live under Options > Keybindings > DaddyPower.")
+
+    W.TrackAccent(function()
+        if panel:IsShown() then
+            refreshControls()
+        end
+    end)
 end
 
-function D.SettingsInit()
-    createLauncher()
+-- Public API ----------------------------------------------------------------
+
+function SettingsUI.Init()
     panel = CreateFrame("Frame")
-    panel.name = D.TITLE
+    panel.name = ns.TITLE
     panel:Hide()
     panel:SetScript("OnShow", function()
         if populate then
             populate()
             populate = nil
         end
-        refresh()
+        refreshControls()
     end)
-    panel.OnCommit, panel.OnDefault, panel.OnRefresh = function() end, function() end, function() end
+    panel.OnCommit = function() end
+    panel.OnDefault = function() end
+    panel.OnRefresh = function() end
+
     if Settings and Settings.RegisterCanvasLayoutCategory then
         local category = Settings.RegisterCanvasLayoutCategory(panel, panel.name)
         Settings.RegisterAddOnCategory(category)
@@ -144,7 +158,7 @@ function D.SettingsInit()
     end
 end
 
-function D.OpenSettings()
+function SettingsUI.Open()
     if categoryID then
         Settings.OpenToCategory(categoryID)
     else

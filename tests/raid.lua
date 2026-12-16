@@ -1,267 +1,598 @@
--- Lua 5.1. Simulate a full raid, event bursts and protected UI operations.
-local writes=0
-local D = {peers={}, SettingsInit=function() end, SyncInit=function() end,
-    Request=function() end, Broadcast=function() end}
-local reads, now, combat, event, timer, alarm = 0, 100, false
-local auras, frames = {}, {}
+-- Lua 5.1 end-to-end tests: 40-player raid, event bursts, combat event gating,
+-- protected UI operations, BG secret-aura memo, simulation, and settings.
+local ns = {}
+local attrWrites = 0
+local scaleWrites = 0
+local spellScans = 0
+local auraReads = 0
+local now = 100
+local combat = false
+local eventDispatch = nil
+local pendingTimer = nil
+local alarmCallback = nil
+local auras = {}
+local frames = {}
+local buttons = {}
+local allWidgets = {}
+local registeredEvents = {}
+local unitRegistered = {}
+
 local function noop() end
 local methods = {}
-local function widget()
-    return setmetatable({scripts={},attrs={},shown=true},{__index=function(_,k) return methods[k] or (k:match("^[A-Z]") and noop or nil) end})
+
+local function makeWidget()
+    return setmetatable(
+        { scripts = {}, attrs = {}, shown = true, events = {} },
+        {
+            __index = function(_, key)
+                return methods[key] or (key:match("^[A-Z]") and noop or nil)
+            end,
+        }
+    )
 end
-local buttons,all={},{}
-function CreateFrame(kind,name)
-    local f = widget()
-    all[#all+1]=f
-    if kind=="Button" then buttons[#buttons+1]=f end
-    if name then frames[name]=f end
+
+function CreateFrame(kind, name)
+    local f = makeWidget()
+    allWidgets[#allWidgets + 1] = f
+    if kind == "Button" then
+        buttons[#buttons + 1] = f
+    end
+    if name then
+        frames[name] = f
+    end
     return f
 end
-function methods:SetScript(k,v)
-    self.scripts[k]=v
-    if k=="OnEvent" and not event then event=function(...) v(self,...) end end
+
+function methods:SetScript(name, fn)
+    self.scripts[name] = fn
+    if name == "OnEvent" and not eventDispatch and self.events.PLAYER_LOGIN then
+        eventDispatch = function(...)
+            fn(self, ...)
+        end
+    end
 end
-function methods:Show() self.shown=true end
-function methods:Hide() self.shown=false end
-function methods:SetShown(v) self.shown=v end
+
+function methods:RegisterEvent(ev)
+    self.events[ev] = true
+    registeredEvents[ev] = true
+end
+
+function methods:RegisterUnitEvent(ev, unit)
+    self.events[ev] = unit
+    unitRegistered[ev] = unit
+end
+
+function methods:UnregisterEvent(ev)
+    self.events[ev] = nil
+    registeredEvents[ev] = nil
+end
+
+function methods:Show() self.shown = true end
+function methods:Hide() self.shown = false end
+function methods:SetShown(v) self.shown = v end
 function methods:IsShown() return self.shown end
-function methods:SetAttribute(k,v) assert(not combat) writes=writes+1 self.attrs[k]=v end
-methods.CreateMaskTexture=widget
-methods.CreateTexture,methods.CreateFontString,methods.GetHighlightTexture=widget,widget,widget
-GameTooltip=widget()
-RegisterStateDriver=noop
-RAID_CLASS_COLORS=setmetatable({},{__index=function() return {r=1,g=1,b=1} end})
-LOCALIZED_CLASS_NAMES_MALE={}
-UISpecialFrames={}
-SlashCmdList={}
-function wipe(t) for k in pairs(t) do t[k]=nil end end
+
+function methods:SetScale(s)
+    self._scale = s
+    scaleWrites = scaleWrites + 1
+end
+
+function methods:SetAttribute(k, v)
+    assert(not combat, "SetAttribute called in combat lockdown")
+    attrWrites = attrWrites + 1
+    self.attrs[k] = v
+end
+
+methods.CreateMaskTexture = makeWidget
+methods.CreateTexture = makeWidget
+methods.CreateFontString = makeWidget
+methods.GetHighlightTexture = makeWidget
+
+GameTooltip = makeWidget()
+RegisterStateDriver = noop
+RAID_CLASS_COLORS = setmetatable({}, { __index = function() return { r = 1, g = 1, b = 1 } end })
+LOCALIZED_CLASS_NAMES_MALE = {}
+UISpecialFrames = {}
+SlashCmdList = {}
+
+function wipe(t)
+    for k in pairs(t) do
+        t[k] = nil
+    end
+end
+
 function GetTime() return now end
 function InCombatLockdown() return combat end
-function UnitClass() return "Paladin","PALADIN" end
-function GetUnitName(u) return u=="player" and "raid1" or u end
-local instance="none"
-function IsInInstance() return instance~="none",instance end
-function UnitIsUnit(a,b) return GetUnitName(a)==GetUnitName(b) end
+function UnitClass() return "Paladin", "PALADIN" end
+
+local unknownUnit = nil
+function GetUnitName(unit)
+    if unknownUnit and unit == unknownUnit then
+        return "Unknown"
+    end
+    return unit == "player" and "raid1" or unit
+end
+
+local instance = "none"
+function IsInInstance() return instance ~= "none", instance end
+function UnitIsUnit(a, b) return GetUnitName(a) == GetUnitName(b) end
 function GetNumGroupMembers() return 40 end
+function GetNumSubgroupMembers() return 0 end
 function IsInRaid() return true end
-IsInGroup,UnitIsConnected,UnitIsVisible=IsInRaid,IsInRaid,IsInRaid
+IsInGroup = IsInRaid
+UnitIsConnected = IsInRaid
+UnitIsVisible = IsInRaid
 function UnitIsDeadOrGhost() return false end
-C_SpellBook={IsSpellKnown=function(id) return id==465 or id==19740 or id==19742 or id==25782 end}
-C_Spell={GetSpellInfo=function(id) return type(id)=="number" and {name=tostring(id),iconID=id} end}
-C_UnitAuras={GetAuraDataByIndex=function(u,i)
-    reads=reads+1
-    return i==1 and auras[u] or nil
-end}
--- Same lookup order as SecureButton_GetModifiedAttribute.
-local function secure(b,name,mod,button)
-    local a=b.attrs
-    return a[mod..name..button] or a["*"..name..button] or a[mod..name.."*"] or a["*"..name.."*"] or a[name]
-end
-function IsShiftKeyDown() return false end
-C_Timer={After=function(_,f) assert(not timer) timer=f end,
-    NewTimer=function(_,f) alarm=f return {Cancel=function() alarm=nil end} end}
-local function flush()
-    local f=timer
-    timer=nil
-    f()
-end
-DaddyPowerDB={assign={[5]=2}, normal={[5]={raid2=1}}}
-assert(loadfile("Theme.lua"))("DaddyPower",D)
-assert(loadfile("Widgets.lua"))("DaddyPower",D)
-assert(loadfile("Judgements.lua"))("DaddyPower",D)
-assert(loadfile("Simulation.lua"))("DaddyPower",D)
-assert(loadfile("View.lua"))("DaddyPower",D)
-assert(loadfile("Core.lua"))("DaddyPower",D)
-event("PLAYER_LOGIN")
-flush()
-local cast=frames.DaddyPowerNext
-assert(reads==40 and not alarm and not timer)
-assert(cast.attrs.unit=="raid1" and cast.attrs.spell=="19740")
-assert(secure(cast,"type","","1")=="spell" and secure(cast,"spell","","1")=="19740")
-assert(secure(cast,"type","shift-","1")=="spell" and secure(cast,"spell","shift-","1")=="25782")
-assert(not secure(cast,"type","","2"))
-cast.scripts.PostClick(cast,"RightButton",false)
-flush()
-assert(cast.attrs.unit=="raid2" and cast.attrs.spell=="19742")
-auras.raid2={name="19742",expirationTime=150}
-reads=0
-for i=1,100 do event("UNIT_AURA","raid2") end
-flush()
-assert(reads==1 and alarm and not timer)
-print("40 players, 100 events on one player: "..reads.." aura read")
-writes=0
-event("UNIT_AURA","raid18")
-flush()
-assert(writes==0)
-combat=true
-event("UNIT_AURA","raid1")
-assert(not timer)
-combat=false
-for i=1,40 do if i~=2 then auras["raid"..i]={name="25782",expirationTime=200} end end
-event("PLAYER_REGEN_ENABLED")
-flush()
-assert(not cast.shown and cast.attrs.spell==nil)
-now=151
-alarm()
-flush()
-assert(cast.shown and cast.attrs.unit=="raid2")
-function D.CanControl() return true end
-D.ToggleOverview()
-flush()
-local n, wisdom, devotion, light=0
-for _,b in ipairs(buttons) do
-    if b.c and b.id then n=n+1 end
-    if b.c==5 and b.id==1 then wisdom=b end
-    if b.attrs.spell=="465" then devotion=b end
-    if b.player and b.id==1 then light=b end
-end
-assert(n==27 and not wisdom.selected)
-wisdom.scripts.OnClick(wisdom,"LeftButton")
-flush()
-assert(D.db.assign[5]==1 and wisdom.selected)
-function D.SetAura(i) D.db.aura=i D.Schedule() end
-devotion.scripts.PostClick(devotion,"LeftButton",false)
-flush()
-assert(devotion.selected and devotion.attrs["*type1"]=="spell")
 function UnitIsGroupLeader() return false end
 function UnitIsGroupAssistant() return false end
-light.scripts.OnClick(light,"LeftButton")
-local item=buttons[#buttons]
-assert(item.player=="raid40")
-item.scripts.OnClick(item,"LeftButton")
+function Ambiguate(n) return n end
+
+C_ChatInfo = {
+    RegisterAddonMessagePrefix = noop,
+    SendAddonMessage = noop,
+}
+C_SpellBook = {
+    IsSpellKnown = function(id)
+        spellScans = spellScans + 1
+        return id == 465 or id == 19740 or id == 19742 or id == 25782
+    end,
+}
+C_Spell = {
+    GetSpellInfo = function(id)
+        return type(id) == "number" and { name = tostring(id), iconID = id } or nil
+    end,
+}
+C_UnitAuras = {
+    GetAuraDataByIndex = function(unit, idx)
+        auraReads = auraReads + 1
+        return idx == 1 and auras[unit] or nil
+    end,
+}
+
+-- Same lookup order as SecureButton_GetModifiedAttribute.
+local function secureAttr(btn, name, mod, button)
+    local a = btn.attrs
+    return a[mod .. name .. button]
+        or a["*" .. name .. button]
+        or a[mod .. name .. "*"]
+        or a["*" .. name .. "*"]
+        or a[name]
+end
+
+function IsShiftKeyDown() return false end
+
+C_Timer = {
+    After = function(_, fn)
+        assert(not pendingTimer)
+        pendingTimer = fn
+    end,
+    NewTimer = function(_, fn)
+        alarmCallback = fn
+        return {
+            Cancel = function()
+                alarmCallback = nil
+            end,
+        }
+    end,
+}
+
+local function flush()
+    local fn = pendingTimer
+    pendingTimer = nil
+    if fn then
+        fn()
+    end
+end
+
+local settingsCanvas
+Settings = {
+    RegisterCanvasLayoutCategory = function(frame)
+        settingsCanvas = frame
+        return { GetID = function() return 1 end }
+    end,
+    RegisterAddOnCategory = noop,
+    OpenToCategory = noop,
+}
+
+DaddyPowerDB = { assign = { [5] = 2 }, normal = { [5] = { raid2 = 1 } } }
+
+-- Load in exact DaddyPower.toc order.
+local tocFiles = {
+    "Init.lua",
+    "Judgements.lua",
+    "Sync.lua",
+    "Simulation.lua",
+    "Theme.lua",
+    "Widgets.lua",
+    "Card.lua",
+    "PlanWindow.lua",
+    "Minimap.lua",
+    "Settings.lua",
+    "Core.lua",
+}
+for _, file in ipairs(tocFiles) do
+    assert(loadfile(file))("DaddyPower", ns)
+end
+
+eventDispatch("PLAYER_LOGIN")
 flush()
-assert(D.judges[1]=="raid40")
--- Every hover handler and tooltip builder runs without error, peers included.
-D.peers.raid7={assign={[5]=1,[1]=2},normal={},aura=1}
-D.Refresh()
+
+-- Spellcast events are filtered to "player" via RegisterUnitEvent.
+assert(unitRegistered.UNIT_SPELLCAST_SENT == "player")
+assert(unitRegistered.UNIT_SPELLCAST_SUCCEEDED == "player")
+
+local cast = frames.DaddyPowerNext
+assert(auraReads == 40 and not alarmCallback and not pendingTimer)
+assert(cast.attrs.unit == "raid1" and cast.attrs.spell == "19740")
+assert(secureAttr(cast, "type", "", "1") == "spell" and secureAttr(cast, "spell", "", "1") == "19740")
+assert(secureAttr(cast, "type", "shift-", "1") == "spell" and secureAttr(cast, "spell", "shift-", "1") == "25782")
+assert(not secureAttr(cast, "type", "", "2"))
+
+-- Right-click skips raid1 -> raid2
+cast.scripts.PostClick(cast, "RightButton", false)
 flush()
-assert(wisdom.pipColor==D.Theme.bad and devotion.pipColor==D.Theme.bad)
-local hovered=0
-for _,f in ipairs(all) do
+assert(cast.attrs.unit == "raid2" and cast.attrs.spell == "19742")
+
+-- 100 burst events coalesce into 1 aura read
+auras.raid2 = { name = "19742", expirationTime = 150 }
+auraReads = 0
+for _ = 1, 100 do
+    eventDispatch("UNIT_AURA", "raid2")
+end
+flush()
+assert(auraReads == 1 and alarmCallback and not pendingTimer)
+print("40 players, 100 events on one player: " .. auraReads .. " aura read")
+
+-- Unrelated aura change never rewrites secure attributes
+attrWrites = 0
+eventDispatch("UNIT_AURA", "raid18")
+flush()
+assert(attrWrites == 0)
+
+-- Combat event gating (PvE pauses UNIT_AURA/FLAGS/CONNECTION/PHASE/HEALTH)
+combat = true
+eventDispatch("PLAYER_REGEN_DISABLED")
+assert(not registeredEvents.UNIT_AURA and not registeredEvents.UNIT_HEALTH)
+eventDispatch("UNIT_AURA", "raid1")
+assert(not pendingTimer)
+
+-- Leaving combat restores events and skips ScanSpells when SPELLS_CHANGED did not fire
+spellScans = 0
+combat = false
+for i = 1, 40 do
+    if i ~= 2 then
+        auras["raid" .. i] = { name = "25782", expirationTime = 200 }
+    end
+end
+eventDispatch("PLAYER_REGEN_ENABLED")
+assert(registeredEvents.UNIT_AURA and registeredEvents.UNIT_HEALTH)
+assert(spellScans == 0)
+flush()
+assert(not cast.shown and cast.attrs.spell == nil)
+
+-- SPELLS_CHANGED during combat marks spellsDirty -> scanned on PLAYER_REGEN_ENABLED
+combat = true
+eventDispatch("SPELLS_CHANGED")
+assert(spellScans == 0)
+combat = false
+eventDispatch("PLAYER_REGEN_ENABLED")
+assert(spellScans > 0)
+flush()
+
+-- Single expiry alarm fires at due time
+now = 151
+alarmCallback()
+flush()
+assert(cast.shown and cast.attrs.unit == "raid2")
+
+-- Overview grid, aura, picker, hover tooltips, scale caching
+local origCanControl = ns.Sync.CanControl
+ns.Sync.CanControl = function() return true end
+ns.PlanWindow.Toggle()
+flush()
+
+scaleWrites = 0
+ns.Schedule()
+flush()
+assert(scaleWrites == 0, "Panel SetScale should not be called when scale is unchanged")
+
+local gridCount, wisdom, devotion, light = 0, nil, nil, nil
+for _, btn in ipairs(buttons) do
+    if btn.c and btn.id then gridCount = gridCount + 1 end
+    if btn.c == 5 and btn.id == 1 then wisdom = btn end
+    if btn.attrs.spell == "465" then devotion = btn end
+    if btn.player and btn.id == 1 then light = btn end
+end
+assert(gridCount == 27 and not wisdom.selected)
+
+wisdom.scripts.OnClick(wisdom, "LeftButton")
+flush()
+assert(ns.db.assign[5] == 1 and wisdom.selected)
+
+local origSetAura = ns.Sync.SetAura
+ns.Sync.SetAura = function(id)
+    ns.db.aura = id
+    ns.Schedule()
+end
+devotion.scripts.PostClick(devotion, "LeftButton", false)
+flush()
+assert(devotion.selected and devotion.attrs["*type1"] == "spell")
+
+light.scripts.OnClick(light, "LeftButton")
+local pickerItem = buttons[#buttons]
+assert(pickerItem.player == "raid40")
+pickerItem.scripts.OnClick(pickerItem, "LeftButton")
+flush()
+assert(ns.judges[1] == "raid40")
+
+-- Partial zone-in roster must NOT wipe synced peers or Boss Judgements
+ns.peers.raid7 = { assign = { [5] = 1, [1] = 2 }, normal = {}, aura = 1 }
+unknownUnit = "raid7"
+eventDispatch("PLAYER_ENTERING_WORLD")
+flush()
+assert(ns.peers.raid7 ~= nil and ns.judges[1] == "raid40")
+unknownUnit = nil
+
+ns.Refresh()
+flush()
+assert(wisdom.pipColor == ns.Theme.bad and devotion.pipColor == ns.Theme.bad)
+
+-- Every hover handler and tooltip builder runs cleanly
+local hovered = 0
+for _, f in ipairs(allWidgets) do
     if f.scripts.OnEnter then
         f.scripts.OnEnter(f)
         f.scripts.OnLeave(f)
-        hovered=hovered+1
+        hovered = hovered + 1
     end
 end
-assert(hovered>=27+9+6+3+2 and #D.auras==6)
--- Editing another Paladin: needs control, sends to them, never casts for you.
-local mytab, theirs
-local drawn={}
-function SetPortraitTexture(_,u) drawn[#drawn+1]=u end
-for _,b in ipairs(buttons) do
-    if b.paladin==D.me then mytab=b elseif b.paladin=="raid7" then theirs=b end
+assert(hovered >= 27 + 9 + 6 + 3 + 2 and #ns.auras == 6)
+
+-- Editing another Paladin tab
+local myTab, peerTab
+local drawnPortraits = {}
+function SetPortraitTexture(_, unit)
+    drawnPortraits[#drawnPortraits + 1] = unit
 end
+for _, btn in ipairs(buttons) do
+    if btn.paladin == ns.me then
+        myTab = btn
+    elseif btn.paladin == "raid7" then
+        peerTab = btn
+    end
+end
+
 local sentBless, sentAura
-function D.AssignPeer(n,c,id) sentBless=n..c..tostring(id) D.peers[n].assign[c]=id D.Schedule() end
-function D.AssignPeerAura(n,id) sentAura=n..tostring(id) end
-D.peers.raid7.spells={true,true,false}
-theirs.scripts.OnClick(theirs)
-assert(not devotion.attrs["*type1"] and devotion.selected and wisdom.selected)
-local control=false
-function D.CanControl(n) return n==D.me or control end
-wisdom.scripts.OnClick(wisdom,"RightButton")
-assert(not sentBless)
-control=true
-wisdom.scripts.OnClick(wisdom,"RightButton")
-flush()
-assert(sentBless=="raid75nil" and not wisdom.selected and D.db.assign[5]==1)
-assert(wisdom.pipColor and wisdom.pipColor~=D.Theme.bad)
-devotion.scripts.PostClick(devotion,"RightButton",false)
-assert(sentAura=="raid7nil")
-for _,b in ipairs(buttons) do if b.c==1 and b.id==3 then
-    sentBless=nil b.scripts.OnClick(b,"LeftButton") assert(not sentBless and b.disabled) end end
-mytab.scripts.OnClick(mytab)
-assert(wisdom.selected and devotion.attrs["*type1"]=="spell")
--- Portraits redraw on change or on their own event, not on every refresh.
-assert(#drawn==0 and theirs.unit=="raid7" and mytab.unit=="player")
-frames.DaddyPowerPlan.scripts.OnEvent(frames.DaddyPowerPlan,"UNIT_PORTRAIT_UPDATE","raid7")
-assert(#drawn==1 and drawn[1]=="raid7")
-D.peers.raid7=nil
-D.Refresh()
-flush()
-assert(not mytab.shown)
--- The settings canvas builds from the same widgets.
-local canvas
-Settings={RegisterCanvasLayoutCategory=function(f) canvas=f return {GetID=function() return 1 end} end,
-    RegisterAddOnCategory=noop}
-assert(loadfile("Settings.lua"))("DaddyPower",D)
-D.db.minimap=true
-D.SettingsInit()
-assert(D.db.minimap.hide==false)
-canvas.scripts.OnShow(canvas)
-canvas.scripts.OnShow(canvas)
--- Battleground: auras refuse to be read, so casts are remembered instead.
-D.db.assign={[5]=2} D.db.normal={}
-D.Refresh() flush()
-local readable=C_UnitAuras.GetAuraDataByIndex
-C_UnitAuras.GetAuraDataByIndex=function() error("secret") end
-for k in pairs(auras) do auras[k]=nil end
-instance="pvp" now=1000
-D.Refresh() flush()
-assert(cast.shown and cast.target=="raid1")
-cast.scripts.PostClick(cast,"LeftButton",false) flush()
-assert(cast.target=="raid1") -- a click alone proves nothing
-event("UNIT_SPELLCAST_SUCCEEDED","player","guid",19740) flush()
-assert(cast.target=="raid2")
-event("UNIT_SPELLCAST_SUCCEEDED","player","guid",19740)
-assert(not timer) -- no aim left
-C_Spell.IsSpellInRange=function(_,u) return u=="raid9" end
-cast.scripts.OnEnter(cast) flush()
-assert(cast.target=="raid9")
-C_Spell.IsSpellInRange=nil
-combat=true
-UnitIsDeadOrGhost=function(u) return u=="raid1" or u=="player" end
-event("UNIT_HEALTH","raid1")
-combat=false
-UnitIsDeadOrGhost=function() return false end
-event("PLAYER_REGEN_ENABLED") flush()
-assert(cast.target=="raid1") -- died, so needs it again
-event("UNIT_SPELLCAST_SENT","player","raid3","guid",25782)
-event("UNIT_SPELLCAST_SUCCEEDED","player","guid",25782) flush()
-assert(not cast.shown) -- Greater covers the class
-now=1000+3601 alarm() flush()
-assert(cast.shown)
-instance="none" C_UnitAuras.GetAuraDataByIndex=readable
--- Simulation: sandboxed plan, no casts, class-wide Greater, full restore.
-IsInGroup=function() return true end
-D.StartSim()
-assert(not D.sim)
-IsInGroup=function() return false end
-local realAssign,realPeers,realAura,realJudges=D.db.assign,D.peers,D.db.aura,D.judges
-D.db.solo=false
-canvas.scripts.OnShow(canvas)
-D.StartSim()
-flush()
-local seen,peers={},0
-for _,m in ipairs(D.sim.members) do assert(not seen[m.name]) seen[m.name]=true end
-for name in pairs(D.peers) do assert(seen[name]) peers=peers+1 end
-assert(#D.sim.members==40 and peers==5 and D.spells[3].greater)
-for c=1,9 do D.db.assign[c]=2 end
-D.Refresh() flush()
-assert(cast.shown and cast.big and cast.target and not cast.attrs.unit)
-assert(not secure(cast,"spell","","1") and not secure(cast,"spell","shift-","1"))
-assert(not devotion.attrs["*type1"] and theirs.shown and theirs.art)
-local function left() local n=0 for _,m in ipairs(D.sim.members) do if not m.state and m.buff~=2 then n=n+1 end end return n end
-assert(left()==38)
-cast.scripts.PostClick(cast,"LeftButton",true)
-assert(left()==38)
-cast.scripts.PostClick(cast,"LeftButton",false) flush()
-assert(left()==37)
-IsShiftKeyDown=function() return true end
-local function faces() local n=0 for _,a in ipairs(frames.DaddyPowerCard.avatars) do if a.shown then n=n+1 end end return n end
-assert(faces()==9)
-local clicks=0
-while cast.shown do
-    cast.scripts.PostClick(cast,"LeftButton",false) flush()
-    clicks=clicks+1 assert(clicks<=9 and (not cast.shown or faces()==9-clicks))
+local origAssignPeer = ns.Sync.AssignPeer
+local origAssignPeerAura = ns.Sync.AssignPeerAura
+ns.Sync.AssignPeer = function(name, c, id)
+    sentBless = name .. c .. tostring(id)
+    ns.peers[name].assign[c] = id
+    ns.Schedule()
 end
-assert(left()==0)
-event("PLAYER_LOGOUT") flush()
-assert(not D.sim and D.db.assign==realAssign and D.peers==realPeers and D.db.aura==realAura and D.judges==realJudges)
-assert(not D.spells[3])
-D.StartSim() flush()
-IsInGroup=function() return true end
-event("GROUP_ROSTER_UPDATE") flush()
-assert(not D.sim and D.db.assign==realAssign)
-print("Raid, grid, aura, picker, tooltip, simulation and settings tests passed")
+ns.Sync.AssignPeerAura = function(name, id)
+    sentAura = name .. tostring(id)
+end
+
+ns.peers.raid7.spells = { true, true, false }
+peerTab.scripts.OnClick(peerTab)
+assert(not devotion.attrs["*type1"] and devotion.selected and wisdom.selected)
+
+local allowControl = false
+ns.Sync.CanControl = function(name) return name == ns.me or allowControl end
+wisdom.scripts.OnClick(wisdom, "RightButton")
+assert(not sentBless)
+
+allowControl = true
+wisdom.scripts.OnClick(wisdom, "RightButton")
+flush()
+assert(sentBless == "raid75nil" and not wisdom.selected and ns.db.assign[5] == 1)
+assert(wisdom.pipColor and wisdom.pipColor ~= ns.Theme.bad)
+
+devotion.scripts.PostClick(devotion, "RightButton", false)
+assert(sentAura == "raid7nil")
+
+for _, btn in ipairs(buttons) do
+    if btn.c == 1 and btn.id == 3 then
+        sentBless = nil
+        btn.scripts.OnClick(btn, "LeftButton")
+        assert(not sentBless and btn.disabled)
+    end
+end
+
+myTab.scripts.OnClick(myTab)
+assert(wisdom.selected and devotion.attrs["*type1"] == "spell")
+assert(#drawnPortraits == 0 and peerTab.unit == "raid7" and myTab.unit == "player")
+frames.DaddyPowerPlan.scripts.OnEvent(frames.DaddyPowerPlan, "UNIT_PORTRAIT_UPDATE", "raid7")
+assert(#drawnPortraits == 1 and drawnPortraits[1] == "raid7")
+
+ns.peers.raid7 = nil
+ns.Refresh()
+flush()
+assert(not myTab.shown)
+
+-- Restore Sync functions
+ns.Sync.CanControl = origCanControl
+ns.Sync.SetAura = origSetAura
+ns.Sync.AssignPeer = origAssignPeer
+ns.Sync.AssignPeerAura = origAssignPeerAura
+
+-- Settings canvas + surgical refresh verification
+assert(ns.db.minimap.hide == false)
+settingsCanvas.scripts.OnShow(settingsCanvas)
+settingsCanvas.scripts.OnShow(settingsCanvas)
+
+-- Slash command normalization (case & whitespace)
+local openedSettings = false
+local origOpenSettings = ns.Settings.Open
+ns.Settings.Open = function() openedSettings = true end
+SlashCmdList.DADDYPOWER("  SETTINGS ")
+assert(openedSettings)
+ns.Settings.Open = origOpenSettings
+
+-- O(1) GetAuraDataBySpellName fast path
+local spellNameCalls = 0
+C_UnitAuras.GetAuraDataBySpellName = function(unit, spellName)
+    spellNameCalls = spellNameCalls + 1
+    local a = auras[unit]
+    if a and a.name == spellName then
+        return a
+    end
+    return nil
+end
+auraReads = 0
+ns.Refresh()
+flush()
+assert(spellNameCalls > 0 and auraReads == 0)
+C_UnitAuras.GetAuraDataBySpellName = nil
+
+-- Battleground: auras refuse to be read, so casts are remembered instead
+ns.db.assign = { [5] = 2 }
+ns.db.normal = {}
+ns.Refresh()
+flush()
+
+local readableAuras = C_UnitAuras.GetAuraDataByIndex
+C_UnitAuras.GetAuraDataByIndex = function() error("secret") end
+for k in pairs(auras) do auras[k] = nil end
+instance = "pvp"
+now = 1000
+ns.Refresh()
+flush()
+assert(cast.shown and cast.target == "raid1")
+
+cast.scripts.PostClick(cast, "LeftButton", false)
+flush()
+assert(cast.target == "raid1") -- click alone proves nothing
+
+-- Non-blessing cast (e.g. Flash of Light 19750) must NOT overwrite aim
+eventDispatch("UNIT_SPELLCAST_SENT", "player", "raid5", "guid", 19750)
+eventDispatch("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 19740)
+flush()
+assert(cast.target == "raid2")
+
+eventDispatch("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 19740)
+assert(not pendingTimer) -- no aim left
+
+C_Spell.IsSpellInRange = function(_, unit) return unit == "raid9" end
+cast.scripts.OnEnter(cast)
+flush()
+assert(cast.target == "raid9")
+C_Spell.IsSpellInRange = nil
+
+-- In PvP combat, UNIT_HEALTH stays registered to catch deaths
+combat = true
+eventDispatch("PLAYER_REGEN_DISABLED")
+assert(not registeredEvents.UNIT_AURA and registeredEvents.UNIT_HEALTH)
+UnitIsDeadOrGhost = function(unit) return unit == "raid1" or unit == "player" end
+eventDispatch("UNIT_HEALTH", "raid1")
+combat = false
+UnitIsDeadOrGhost = function() return false end
+eventDispatch("PLAYER_REGEN_ENABLED")
+flush()
+assert(cast.target == "raid1") -- died, so needs it again
+
+eventDispatch("UNIT_SPELLCAST_SENT", "player", "raid3", "guid", 25782)
+eventDispatch("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 25782)
+flush()
+assert(not cast.shown) -- Greater covers the class
+
+now = 1000 + 3601
+alarmCallback()
+flush()
+assert(cast.shown)
+instance = "none"
+C_UnitAuras.GetAuraDataByIndex = readableAuras
+
+-- Leaving group wipes peers AND judgements
+ns.peers.raid7 = { assign = {}, normal = {} }
+ns.judges[1] = ns.me
+IsInGroup = function() return false end
+IsInRaid = IsInGroup
+eventDispatch("GROUP_ROSTER_UPDATE")
+flush()
+assert(not next(ns.peers) and not next(ns.judges))
+
+-- Simulation: sandboxed plan, no casts, class-wide Greater, full restore
+IsInGroup = function() return true end
+ns.Sim.Start()
+assert(not ns.sim)
+
+IsInGroup = function() return false end
+local realAssign, realPeers, realAura, realJudges = ns.db.assign, ns.peers, ns.db.aura, ns.judges
+ns.db.solo = false
+settingsCanvas.scripts.OnShow(settingsCanvas)
+ns.Sim.Start()
+flush()
+
+local seen, peerCount = {}, 0
+for _, member in ipairs(ns.sim.members) do
+    assert(not seen[member.name])
+    seen[member.name] = true
+end
+for name in pairs(ns.peers) do
+    assert(seen[name])
+    peerCount = peerCount + 1
+end
+assert(#ns.sim.members == 40 and peerCount == 5 and ns.spells[3].greater)
+
+for c = 1, 9 do
+    ns.db.assign[c] = 2
+end
+ns.Refresh()
+flush()
+assert(cast.shown and cast.big and cast.target and not cast.attrs.unit)
+assert(not secureAttr(cast, "spell", "", "1") and not secureAttr(cast, "spell", "shift-", "1"))
+assert(not devotion.attrs["*type1"] and peerTab.shown and peerTab.art)
+
+local function remainingSim()
+    local n = 0
+    for _, member in ipairs(ns.sim.members) do
+        if not member.state and member.buff ~= 2 then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+assert(remainingSim() == 38)
+cast.scripts.PostClick(cast, "LeftButton", true)
+assert(remainingSim() == 38)
+cast.scripts.PostClick(cast, "LeftButton", false)
+flush()
+assert(remainingSim() == 37)
+
+IsShiftKeyDown = function() return true end
+local function visibleAvatars()
+    local n = 0
+    for _, avatar in ipairs(frames.DaddyPowerCard.avatars) do
+        if avatar.shown then
+            n = n + 1
+        end
+    end
+    return n
+end
+assert(visibleAvatars() == 9)
+
+local clicks = 0
+while cast.shown do
+    cast.scripts.PostClick(cast, "LeftButton", false)
+    flush()
+    clicks = clicks + 1
+    assert(clicks <= 9 and (not cast.shown or visibleAvatars() == 9 - clicks))
+end
+assert(remainingSim() == 0)
+
+-- PLAYER_LOGOUT silently restores real plan without scheduling a refresh
+eventDispatch("PLAYER_LOGOUT")
+assert(not pendingTimer)
+assert(not ns.sim and ns.db.assign == realAssign and ns.peers == realPeers and ns.db.aura == realAura and ns.judges == realJudges)
+
+ns.Sim.Start()
+flush()
+IsInGroup = function() return true end
+eventDispatch("GROUP_ROSTER_UPDATE")
+flush()
+assert(not ns.sim and ns.db.assign == realAssign)
+
+print("Raid, grid, aura, picker, tooltip, combat gating, simulation and settings tests passed")

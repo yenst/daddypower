@@ -1,11 +1,11 @@
 local _, ns = ...
 
--- Neutral dark flat surfaces, crisp 1px borders and live EllesmereUI skin
--- integration, shared with Dancouncil, Marketplace and BestedXP.
-ns.TITLE = "DaddyPower"
-ns.ICON = "Interface\\AddOns\\DaddyPower\\Media\\gorilla"
-ns.LOGO = "Interface\\AddOns\\DaddyPower\\Media\\gorilla-large"
-ns.TAG = "|T" .. ns.ICON .. ":16:16|t |cfff0b846DaddyPower|r  "
+-- Neutral dark flat surfaces, crisp 1px borders, and live EllesmereUI skin
+-- integration, shared with Dancouncil, Marketplace, and BestedXP.
+local floor = math.floor
+local format = string.format
+local pcall = pcall
+local type = type
 
 local Theme = {
     bg = { 0.067, 0.067, 0.067, 0.97 },
@@ -148,10 +148,10 @@ Theme.RegisterSkin()
 
 function Theme.Hex(color)
     local c = color or Theme.text
-    return string.format("|cff%02x%02x%02x",
-        math.floor((c[1] or 1) * 255 + 0.5),
-        math.floor((c[2] or 1) * 255 + 0.5),
-        math.floor((c[3] or 1) * 255 + 0.5))
+    return format("|cff%02x%02x%02x",
+        floor((c[1] or 1) * 255 + 0.5),
+        floor((c[2] or 1) * 255 + 0.5),
+        floor((c[3] or 1) * 255 + 0.5))
 end
 
 function Theme.ClassColor(token)
