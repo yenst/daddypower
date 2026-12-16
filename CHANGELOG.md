@@ -1,3 +1,7 @@
+## 0.9.2
+
+- Fixed a duplicate DaddyPower keybinding header warning on load. Both keybindings keep their existing assignments.
+
 ## 0.9.1
 
 - Added **EllesmereUI Unlock Mode** integration for the blessing card (`DaddyPower_Card`) with automatic preview when nobody needs a blessing.

@@ -2,5 +2,5 @@
     <Binding name="DADDYPOWER_OVERVIEW" header="DADDYPOWER" category="ADDONS">
         if DaddyPowerToggle then DaddyPowerToggle() end
     </Binding>
-    <Binding name="CLICK DaddyPowerNext:LeftButton" header="DADDYPOWER" category="ADDONS"/>
+    <Binding name="CLICK DaddyPowerNext:LeftButton" category="ADDONS"/>
 </Bindings>
