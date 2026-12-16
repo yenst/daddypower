@@ -1,3 +1,9 @@
+## 0.9.1
+
+- Added **EllesmereUI Unlock Mode** integration for the blessing card (`DaddyPower_Card`) with automatic preview when nobody needs a blessing.
+- Added standalone **Move Mode** (`/dp move`, `/dp unlock`, Shift-click minimap icon, and **Move card** button in Settings) plus `/dp reset`, with combat-lockdown auto-close and seamless coexistence with EllesmereUI Unlock Mode.
+- Matched `BestedXP` icon behavior: uses EllesmereUI's native icons when loaded and DaddyPower's bundled standalone `Media/icons/*.tga` glyphs when running standalone.
+
 ## 0.9.0
 
 - **Performance:** Added combat event gating (`PLAYER_REGEN_DISABLED`/`ENABLED`) to pause unit aura/flag/connection/phase events during raid combat, player-filtered `UNIT_SPELLCAST_*` via `RegisterUnitEvent`, O(1) `GetAuraDataBySpellName` fast path, pooled roster/memo tables, cached panel scale/alpha/tab/pixel state, and deferred spell rescans when spells change during combat.

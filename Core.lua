@@ -610,6 +610,10 @@ local function handleSlash(msg)
     elseif cmd == "sync" then
         ns.Sync.Request()
         ns.Sync.Broadcast()
+    elseif cmd == "move" or cmd == "unlock" then
+        ns.Mover.Toggle()
+    elseif cmd == "reset" then
+        ns.Mover.ResetAll()
     else
         ns.PlanWindow.Toggle()
     end
@@ -688,6 +692,7 @@ local function onPlayerLogin(self)
     end
 
     ns.Theme.Load()
+    ns.Card.Init()
     ns.Sync.Init()
     ns.Minimap.Init()
     ns.Settings.Init()
@@ -763,6 +768,7 @@ local handlers = {
     end,
     PLAYER_REGEN_DISABLED = function()
         pauseCombatUnitEvents()
+        ns.Mover.OnCombatStart()
     end,
     PLAYER_REGEN_ENABLED = function()
         registerUnitTrackingEvents()

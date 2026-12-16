@@ -28,6 +28,10 @@ function Minimap.Init()
         OnClick = function(_, button)
             if button == "RightButton" then
                 ns.Settings.Open()
+            elseif IsShiftKeyDown and IsShiftKeyDown() then
+                if ns.Mover then
+                    ns.Mover.Toggle()
+                end
             else
                 ns.PlanWindow.Toggle()
             end
@@ -35,6 +39,7 @@ function Minimap.Init()
         OnTooltipShow = function(tooltip)
             tooltip:AddLine(ns.TITLE, 1, 1, 1)
             tooltip:AddLine("Left-click: Assignments", 0.75, 0.75, 0.75)
+            tooltip:AddLine("Shift-click: Move card", 0.75, 0.75, 0.75)
             tooltip:AddLine("Right-click: Settings", 0.75, 0.75, 0.75)
         end,
     })

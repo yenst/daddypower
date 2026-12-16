@@ -1,7 +1,8 @@
 local _, ns = ...
 
 -- Compact floating missing-blessing card (DaddyPowerCard / DaddyPowerNext).
--- Appears only out of combat when someone needs a blessing; hides via
+-- Appears only out of combat when someone needs a blessing (or while in
+-- EllesmereUI Unlock Mode / Move Mode for positioning); hides via
 -- RegisterStateDriver during combat.
 local Theme = ns.Theme
 local W = ns.W
@@ -14,7 +15,7 @@ _G["BINDING_NAME_CLICK DaddyPowerNext:LeftButton"] = "Cast next missing blessing
 
 local CARD_W = 190
 local CARD_H = 36
-local DEFAULT_POS = { "CENTER", "CENTER", 260, 60 }
+local DEFAULT_POS = { point = "CENTER", relPoint = "CENTER", x = 260, y = 60 }
 local MAX_TOOLTIP_ROWS = 12
 local AVATAR_SIZE = 20
 local AVATAR_RING = 2
@@ -26,14 +27,69 @@ local floor = math.floor
 local ipairs = ipairs
 local max = math.max
 local pcall = pcall
+local type = type
 local unpack = unpack
 
 local card
 local missingQueue = {}
+local lastTracked = 0
 local skippedName
 local lastUnit, lastName, lastSpell, lastBig
 local lastCount, lastFill, lastScale, lastVisible, lastDueMask
 local dueClasses = {}
+
+local euiUnlockActive = false
+local moveUnlockActive = false
+local unlockActive = false
+local previewShown = false
+local ellesmereRegistered = false
+local moverRegistered = false
+
+-- Position helpers ----------------------------------------------------------
+
+local function loadPosition()
+    local pos = ns.db and ns.db.position
+    if type(pos) ~= "table" then
+        return nil
+    end
+    -- Migrate legacy array format { point, relPoint, x, y } to keyed table for EllesmereUI.
+    if not pos.point and pos[1] then
+        pos = {
+            point = pos[1],
+            relPoint = pos[2] or pos[1],
+            x = pos[3] or 0,
+            y = pos[4] or 0,
+        }
+        ns.db.position = pos
+    end
+    if not pos.point then
+        return nil
+    end
+    return pos
+end
+
+local function savePosition(point, relPoint, x, y)
+    if not (ns.db and point) then
+        return
+    end
+    ns.db.position = {
+        point = point,
+        relPoint = relPoint or point,
+        x = floor((x or 0) + 0.5),
+        y = floor((y or 0) + 0.5),
+    }
+end
+
+local function applyPosition()
+    if not card or InCombatLockdown() then
+        return
+    end
+    local pos = loadPosition() or DEFAULT_POS
+    card:ClearAllPoints()
+    card:SetPoint(pos.point, UIParent, pos.relPoint or pos.point, pos.x or 0, pos.y or 0)
+end
+
+-- Tooltip & icon helpers ----------------------------------------------------
 
 local function useKeyDown()
     if GetCVarBool then
@@ -47,6 +103,9 @@ local function inlineIcon(path)
 end
 
 local function showQueueTooltip(self)
+    if unlockActive then
+        return
+    end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:ClearLines()
     for i, member in ipairs(missingQueue) do
@@ -109,6 +168,9 @@ local function buildCastButton(parent)
     cast.name:SetWidth(CARD_W - 81)
 
     cast:SetScript("OnEnter", function(self)
+        if unlockActive then
+            return
+        end
         self.hot = true
         self:RegisterEvent("MODIFIER_STATE_CHANGED")
         paintSpellIcon(self)
@@ -123,12 +185,15 @@ local function buildCastButton(parent)
     end)
     cast:SetScript("OnEvent", paintSpellIcon)
     cast:SetScript("PreClick", function(self, mouse, down)
-        if not ns.sim and mouse == "LeftButton" and down == useKeyDown() and not InCombatLockdown() then
+        if not unlockActive and not ns.sim and mouse == "LeftButton" and down == useKeyDown() and not InCombatLockdown() then
             self._aimedInPreClick = true
             ns.Aim(self.target, true, self.big and IsShiftKeyDown())
         end
     end)
     cast:SetScript("PostClick", function(self, mouse, down)
+        if unlockActive then
+            return
+        end
         if mouse == "RightButton" and not down and not InCombatLockdown() then
             skippedName = self.target
             ns.Schedule()
@@ -163,6 +228,9 @@ local function buildCounterButton(parent)
     side:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     side:RegisterForDrag("LeftButton")
     side:SetScript("OnClick", function(_, mouse)
+        if unlockActive then
+            return
+        end
         if mouse == "RightButton" then
             ns.Settings.Open()
         else
@@ -181,8 +249,8 @@ local function buildCounterButton(parent)
             return
         end
         parent:StopMovingOrSizing()
-        local point, _, relative, x, y = parent:GetPoint()
-        ns.db.position = { point, relative, x, y }
+        local point, _, relPoint, x, y = parent:GetPoint(1)
+        savePosition(point, relPoint, x, y)
     end)
     return side
 end
@@ -201,6 +269,99 @@ local function buildAvatars(parent)
     return avatars
 end
 
+-- EllesmereUI Unlock Mode & Standalone Mover --------------------------------
+
+local function syncUnlockState()
+    local nextActive = euiUnlockActive or moveUnlockActive
+    if nextActive == unlockActive then
+        return
+    end
+    unlockActive = nextActive
+    if card and not InCombatLockdown() then
+        Card.Render(missingQueue, lastTracked)
+    end
+end
+
+local function onEllesmereUnlockChanged(active)
+    euiUnlockActive = active == true
+    if euiUnlockActive and ns.Mover then
+        ns.Mover.OnEllesmereUnlock(true)
+    end
+    syncUnlockState()
+end
+
+local function registerWithMover()
+    if moverRegistered or not (ns.Mover and ns.Mover.Register) then
+        return
+    end
+    moverRegistered = true
+    ns.Mover.Register({
+        key = "DaddyPower_Card",
+        label = "Blessing Card",
+        resetHint = "Right-click to reset position",
+        getFrame = function()
+            return card
+        end,
+        setUnlock = function(on)
+            moveUnlockActive = on == true
+            syncUnlockState()
+        end,
+        onDragStop = function(target)
+            if target and target.GetPoint then
+                local point, _, relPoint, x, y = target:GetPoint(1)
+                savePosition(point, relPoint, x, y)
+            end
+        end,
+        onReset = function()
+            Card.ResetPosition()
+        end,
+    })
+end
+
+local function registerWithEllesmere()
+    if ellesmereRegistered or not card then
+        return
+    end
+    local eui = _G.EllesmereUI
+    if not (Theme.ellesmere and type(eui) == "table" and type(eui.RegisterUnlockElements) == "function") then
+        return
+    end
+    ellesmereRegistered = true
+
+    local function savePos(_, point, relPoint, x, y)
+        savePosition(point, relPoint, x, y)
+    end
+    local function clearPos()
+        Card.ResetPosition()
+    end
+    local spec = {
+        key = "DaddyPower_Card",
+        label = ns.TITLE .. " Card",
+        group = ns.TITLE,
+        order = 920,
+        noSpecLayout = true,
+        getFrame = function()
+            return card
+        end,
+        getSize = function()
+            return CARD_W, CARD_H
+        end,
+        savePos = savePos,
+        loadPos = loadPosition,
+        clearPos = clearPos,
+        applyPos = applyPosition,
+        savePosition = savePos,
+        loadPosition = loadPosition,
+        clearPosition = clearPos,
+        applyPosition = applyPosition,
+    }
+    local elem = (type(eui.MakeUnlockElement) == "function") and eui.MakeUnlockElement(spec) or spec
+    pcall(eui.RegisterUnlockElements, eui, { elem }, ns.TITLE)
+    if type(eui.RegisterUnlockModeListener) == "function" then
+        pcall(eui.RegisterUnlockModeListener, eui, "DaddyPower_Card", onEllesmereUnlockChanged)
+    end
+end
+
 local function createCard()
     card = CreateFrame("Frame", "DaddyPowerCard", UIParent)
     card:SetSize(CARD_W, CARD_H)
@@ -208,9 +369,7 @@ local function createCard()
     card:SetClampRectInsets(0, 0, 16, 0) -- leave room for the stacked class avatars
     card:SetMovable(true)
     W.Backdrop(card, "raised")
-
-    local pos = ns.db.position or DEFAULT_POS
-    card:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
+    applyPosition()
 
     -- Class-colored edge: who is next, readable without the name.
     card.strip = card:CreateTexture(nil, "ARTWORK")
@@ -239,6 +398,10 @@ local function createCard()
         card.fill:SetColorTexture(Theme.accent[1], Theme.accent[2], Theme.accent[3], 0.9)
     end)
     RegisterStateDriver(card, "visibility", "[combat] hide; show")
+
+    registerWithMover()
+    registerWithEllesmere()
+    Theme.OnChange(registerWithEllesmere)
 end
 
 -- Rendering -----------------------------------------------------------------
@@ -311,10 +474,10 @@ end
 local function updateCastAttributes(cast, member)
     local unit = member and member.unit or nil
     local name = member and member.name or nil
-    -- Simulated players get no spell so a click can never cast for real.
+    -- Simulated players and unlock previews get no spell so clicks cannot cast.
     local spell = nil
     local big = nil
-    if member and not ns.sim then
+    if member and not ns.sim and not unlockActive then
         spell = member.spell.name
     end
     if member and not member.specific then
@@ -343,18 +506,52 @@ local function updateCastAttributes(cast, member)
     end
 end
 
+local function renderUnlockPreview()
+    previewShown = true
+    updateCastAttributes(card.cast, nil)
+
+    local sampleSpell = ns.spells[2] or ns.spells[1] or ns.spells[3]
+    card.cast.small = (sampleSpell and sampleSpell.icon) or ns.ICON
+    card.cast.icon:SetTexture(card.cast.small)
+
+    local r, g, b = Theme.ClassColor("PALADIN")
+    card.cast.name:SetText(ns.me or ns.TITLE)
+    card.cast.name:SetTextColor(r, g, b)
+    card.strip:SetColorTexture(r, g, b, 1)
+
+    card.plan.count:SetText("3")
+    card.fill:SetShown(true)
+    card.fill:SetWidth(floor((CARD_W - 5) * 0.65 + 0.5))
+
+    lastDueMask = nil
+    for i = 1, #card.avatars do
+        card.avatars[i]:Hide()
+    end
+end
+
 -- Public API ----------------------------------------------------------------
 
-function Card.ResetPosition()
-    ns.db.position = nil
-    if card and not InCombatLockdown() then
-        card:ClearAllPoints()
-        card:SetPoint(DEFAULT_POS[1], UIParent, DEFAULT_POS[2], DEFAULT_POS[3], DEFAULT_POS[4])
+function Card.Init()
+    if not card then
+        createCard()
     end
+    return card
+end
+
+function Card.GetFrame()
+    return card
+end
+
+function Card.ResetPosition()
+    if ns.db then
+        ns.db.position = nil
+    end
+    applyPosition()
 end
 
 function Card.Render(queue, tracked)
     missingQueue = queue
+    lastTracked = tracked or 0
     if not card then
         createCard()
     end
@@ -362,11 +559,17 @@ function Card.Render(queue, tracked)
     if lastScale ~= ns.db.scale then
         lastScale = ns.db.scale
         card:SetScale(lastScale)
+        if ns.Mover and ns.Mover.IsActive() then
+            ns.Mover.RefreshOverlays()
+        end
     end
 
     local nextMember = pickNextTarget(queue)
-    local visible = nextMember ~= nil and (ns.sim ~= nil or ns.db.solo or IsInGroup())
-    if not visible then
+    local hasRealCard = nextMember ~= nil and (ns.sim ~= nil or ns.db.solo or IsInGroup())
+    local showPreview = not hasRealCard and unlockActive
+    local visible = hasRealCard or showPreview
+
+    if not hasRealCard then
         nextMember = nil
     end
 
@@ -375,6 +578,17 @@ function Card.Render(queue, tracked)
         card:SetAlpha(visible and 1 or 0)
         card.plan:SetShown(visible)
         card.cast:SetShown(visible)
+    end
+
+    if showPreview then
+        renderUnlockPreview()
+        return
+    end
+
+    if previewShown then
+        previewShown = false
+        lastUnit, lastName, lastSpell, lastBig = nil, nil, nil, nil
+        lastCount, lastFill, lastDueMask = nil, nil, nil
     end
 
     updateCastAttributes(card.cast, nextMember)

@@ -17,6 +17,13 @@ local unpack = unpack
 
 W.TITLE_BAR_HEIGHT = 26
 local ICON_BASE = "Interface\\AddOns\\DaddyPower\\Media\\icons\\"
+local EUI_ICON_BASE = "Interface\\AddOns\\EllesmereUI\\media\\icons\\"
+local EUI_ICONS = {
+    close = EUI_ICON_BASE .. "eui-close.png",
+    down = EUI_ICON_BASE .. "eui-arrow-down3.png",
+    settings = EUI_ICON_BASE .. "settings.png",
+    sync = EUI_ICON_BASE .. "sync.png",
+}
 W.ICONS = {
     close = ICON_BASE .. "close",
     down = ICON_BASE .. "down",
@@ -24,6 +31,13 @@ W.ICONS = {
     sync = ICON_BASE .. "sync",
 }
 W.QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
+
+function W.IconPath(nameOrPath)
+    if Theme.ellesmere and EUI_ICONS[nameOrPath] then
+        return EUI_ICONS[nameOrPath]
+    end
+    return W.ICONS[nameOrPath] or nameOrPath
+end
 
 local ICON_CROP = 0.07
 local CLASS_ICONS = "Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES"
@@ -317,8 +331,8 @@ function W.Backdrop(frame, styleOrBg, borderColor)
     return frame
 end
 
-function W.Panel(parent, styleOrBg, borderColor)
-    return W.Backdrop(CreateFrame("Frame", nil, parent), styleOrBg, borderColor)
+function W.Panel(parent, styleOrBg, borderColor, globalName)
+    return W.Backdrop(CreateFrame("Frame", globalName, parent), styleOrBg, borderColor)
 end
 
 -- Icon tiles ----------------------------------------------------------------
@@ -481,17 +495,22 @@ end)
 
 local function paintButton(btn)
     if btn._euiSkinned then
-        btn.text:SetTextColor(unpack(Theme.text))
+        btn.text:SetTextColor(unpack(btn.selected and Theme.accent or Theme.text))
         return
     end
     btn.bg:SetColorTexture(unpack(btn.hover and Theme.bgHover or Theme.bgRaised))
-    btn.border:SetColor(unpack(btn.hover and Theme.muted or Theme.borderControl))
+    if btn.selected then
+        btn.border:SetColor(unpack(Theme.accent))
+    else
+        btn.border:SetColor(unpack(btn.hover and Theme.muted or Theme.borderControl))
+    end
     btn.text:SetTextColor(unpack(Theme.text))
 end
 
 function W.Button(parent, label, width, height, onClick)
     local btn = CreateFrame("Button", nil, parent)
     btn.hover = false
+    btn.selected = false
     btn:SetSize(width, height or 22)
 
     local S = Theme.skin
@@ -509,6 +528,11 @@ function W.Button(parent, label, width, height, onClick)
     btn.text:SetPoint("RIGHT", -6, 0)
     btn.text:SetText(label or "")
 
+    function btn:SetSelected(on)
+        self.selected = on == true
+        paintButton(self)
+    end
+
     btn:SetScript("OnEnter", function(self)
         self.hover = true
         paintButton(self)
@@ -525,8 +549,9 @@ function W.Button(parent, label, width, height, onClick)
     return btn
 end
 
--- Bundled flat glyph button. Looks the same with or without EllesmereUI.
-function W.GlyphButton(parent, iconPath, size, onClick, tip, bare)
+-- Flat glyph button: uses EllesmereUI's icons when loaded, bundled standalone
+-- Media/icons/*.tga otherwise.
+function W.GlyphButton(parent, iconKey, size, onClick, tip, bare)
     local btn = CreateFrame("Button", nil, parent)
     btn.hover = false
     btn:SetSize(size, size)
@@ -548,9 +573,10 @@ function W.GlyphButton(parent, iconPath, size, onClick, tip, bare)
     local glyph = floor(size * 0.55 + 0.5)
     tex:SetSize(glyph, glyph)
     tex:SetPoint("CENTER")
-    tex:SetTexture(iconPath)
+    tex:SetTexture(W.IconPath(iconKey))
 
     local function paint()
+        tex:SetTexture(W.IconPath(iconKey))
         tex:SetVertexColor(1, 1, 1, btn.hover and 1 or 0.6)
         if btn.bg then
             btn.bg:SetColorTexture(unpack(btn.hover and Theme.bgHover or Theme.bgRaised))
@@ -725,8 +751,11 @@ local function makeCloseButton(bar, frame)
         local tex = close:CreateTexture(nil, "OVERLAY")
         tex:SetSize(11, 11)
         tex:SetPoint("CENTER")
-        tex:SetTexture(W.ICONS.close)
+        tex:SetTexture(W.IconPath("close"))
         tex:SetVertexColor(1, 1, 1, 0.65)
+        W.TrackAccent(function()
+            tex:SetTexture(W.IconPath("close"))
+        end)
         close:SetScript("OnEnter", function()
             tex:SetVertexColor(1, 1, 1, 1)
         end)

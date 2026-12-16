@@ -111,19 +111,35 @@ local function populate()
     about:SetPoint("TOPLEFT", 18, -420)
     about:SetText("Practice with five pretend Paladins. Nothing is cast or sent, and your real plan comes back after.")
 
-    local openBtn = W.Button(panel, "Open assignments", 130, 24, function()
+    local openBtn = W.Button(panel, "Open assignments", 126, 24, function()
         ns.PlanWindow.Toggle()
     end)
     openBtn:SetPoint("TOPLEFT", 16, -452)
 
-    local resetBtn = W.Button(panel, "Reset card position", 130, 24, function()
+    local moveBtn = W.Button(panel, "Move card", 104, 24, function()
+        ns.Mover.Toggle()
+    end)
+    moveBtn:SetPoint("LEFT", openBtn, "RIGHT", 8, 0)
+    refreshers[#refreshers + 1] = function()
+        local moving = ns.Mover and ns.Mover.IsActive()
+        moveBtn.text:SetText(moving and "Done moving" or "Move card")
+        moveBtn:SetSelected(moving == true)
+    end
+
+    local resetBtn = W.Button(panel, "Reset position", 108, 24, function()
         ns.Card.ResetPosition()
     end)
-    resetBtn:SetPoint("LEFT", openBtn, "RIGHT", 8, 0)
+    resetBtn:SetPoint("LEFT", moveBtn, "RIGHT", 8, 0)
 
     local keys = W.Text(panel, 11, Theme.dim)
     keys:SetPoint("TOPLEFT", 18, -488)
-    keys:SetText("/dp opens assignments. Key bindings live under Options > Keybindings > DaddyPower.")
+    refreshers[#refreshers + 1] = function()
+        if Theme.ellesmere then
+            keys:SetText("/dp opens assignments · /dp move or EllesmereUI Unlock Mode moves the card.")
+        else
+            keys:SetText("/dp opens assignments · /dp move repositions the card.")
+        end
+    end
 
     W.TrackAccent(function()
         if panel:IsShown() then
@@ -155,6 +171,12 @@ function SettingsUI.Init()
         categoryID = category:GetID()
     else
         InterfaceOptions_AddCategory(panel)
+    end
+end
+
+function SettingsUI.Refresh()
+    if panel and panel:IsShown() then
+        refreshControls()
     end
 end
 

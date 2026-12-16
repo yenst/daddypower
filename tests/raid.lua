@@ -72,6 +72,23 @@ function methods:Hide() self.shown = false end
 function methods:SetShown(v) self.shown = v end
 function methods:IsShown() return self.shown end
 
+function methods:SetAlpha(a) self._alpha = a end
+function methods:GetAlpha() return self._alpha or 1 end
+function methods:ClearAllPoints() self._point = nil end
+function methods:SetPoint(p, rel, rp, x, y)
+    self._point = { p, rel, rp, x, y }
+end
+function methods:GetPoint()
+    if self._point then
+        return self._point[1], self._point[2], self._point[3], self._point[4], self._point[5]
+    end
+    return "CENTER", UIParent, "CENTER", 0, 0
+end
+function methods:GetWidth() return self._w or 190 end
+function methods:GetHeight() return self._h or 36 end
+function methods:SetSize(w, h) self._w, self._h = w, h end
+function methods:GetScale() return self._scale or 1 end
+
 function methods:SetScale(s)
     self._scale = s
     scaleWrites = scaleWrites + 1
@@ -194,7 +211,29 @@ Settings = {
     OpenToCategory = noop,
 }
 
-DaddyPowerDB = { assign = { [5] = 2 }, normal = { [5] = { raid2 = 1 } } }
+-- Mock EllesmereUI to verify Unlock Mode registration and callbacks.
+local euiRegisteredElements = {}
+local euiUnlockListeners = {}
+local euiSkinCb = nil
+EllesmereUI = {
+    ELLESMERE_GREEN = { 0.2, 0.9, 0.5 },
+    RegisterSkin = function(_, cb)
+        euiSkinCb = cb
+    end,
+    MakeUnlockElement = function(spec)
+        return spec
+    end,
+    RegisterUnlockElements = function(_, elems, group)
+        for _, e in ipairs(elems) do
+            euiRegisteredElements[e.key] = { elem = e, group = group }
+        end
+    end,
+    RegisterUnlockModeListener = function(_, key, cb)
+        euiUnlockListeners[key] = cb
+    end,
+}
+
+DaddyPowerDB = { assign = { [5] = 2 }, normal = { [5] = { raid2 = 1 } }, position = { "TOPLEFT", "TOPLEFT", 120, -80 } }
 
 -- Load in exact DaddyPower.toc order.
 local tocFiles = {
@@ -204,6 +243,7 @@ local tocFiles = {
     "Simulation.lua",
     "Theme.lua",
     "Widgets.lua",
+    "Mover.lua",
     "Card.lua",
     "PlanWindow.lua",
     "Minimap.lua",
@@ -213,9 +253,29 @@ local tocFiles = {
 for _, file in ipairs(tocFiles) do
     assert(loadfile(file))("DaddyPower", ns)
 end
+if euiSkinCb then
+    euiSkinCb({
+        GetAccentColor = function() return 0.2, 0.9, 0.5 end,
+    })
+end
 
 eventDispatch("PLAYER_LOGIN")
 flush()
+
+-- Legacy array position migrated to keyed table and registered with EllesmereUI Unlock Mode.
+assert(ns.db.position.point == "TOPLEFT" and ns.db.position.x == 120 and ns.db.position.y == -80)
+assert(ns.W.IconPath("settings"):find("EllesmereUI", 1, true) ~= nil)
+ns.Theme.ellesmere = false
+assert(ns.W.IconPath("settings") == ns.W.ICONS.settings)
+ns.Theme.ellesmere = true
+local euiEntry = euiRegisteredElements.DaddyPower_Card
+assert(euiEntry and euiEntry.group == "DaddyPower")
+assert(euiEntry.elem.getFrame() == frames.DaddyPowerCard)
+assert(euiEntry.elem.loadPos() == ns.db.position)
+euiEntry.elem.savePos(nil, "BOTTOM", "BOTTOM", 15.6, 40.2)
+assert(ns.db.position.point == "BOTTOM" and ns.db.position.x == 16 and ns.db.position.y == 40)
+euiEntry.elem.clearPos()
+assert(ns.db.position == nil)
 
 -- Spellcast events are filtered to "player" via RegisterUnitEvent.
 assert(unitRegistered.UNIT_SPELLCAST_SENT == "player")
@@ -269,6 +329,28 @@ assert(registeredEvents.UNIT_AURA and registeredEvents.UNIT_HEALTH)
 assert(spellScans == 0)
 flush()
 assert(not cast.shown and cast.attrs.spell == nil)
+
+-- EllesmereUI Unlock Mode shows a safe non-casting preview when queue is empty, then hides again.
+euiUnlockListeners.DaddyPower_Card(true)
+assert(frames.DaddyPowerCard:GetAlpha() == 1 and cast.shown and cast.attrs.spell == nil)
+euiUnlockListeners.DaddyPower_Card(false)
+assert(frames.DaddyPowerCard:GetAlpha() == 0 and not cast.shown)
+
+-- Standalone Move Mode (/dp move) shows preview + overlay, closes on EUI Unlock or combat.
+SlashCmdList.DADDYPOWER("move")
+assert(ns.Mover.IsActive() and frames.DaddyPowerCard:GetAlpha() == 1)
+assert(ns.Mover.GetOverlay("DaddyPower_Card"):IsShown())
+euiUnlockListeners.DaddyPower_Card(true)
+assert(not ns.Mover.IsActive())
+euiUnlockListeners.DaddyPower_Card(false)
+SlashCmdList.DADDYPOWER("move")
+assert(ns.Mover.IsActive())
+combat = true
+eventDispatch("PLAYER_REGEN_DISABLED")
+assert(not ns.Mover.IsActive())
+combat = false
+eventDispatch("PLAYER_REGEN_ENABLED")
+flush()
 
 -- SPELLS_CHANGED during combat marks spellsDirty -> scanned on PLAYER_REGEN_ENABLED
 combat = true
