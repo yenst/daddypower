@@ -1,0 +1,24 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run Lua tests
+        run: |
+          sudo apt-get install -y lua5.1
+          luac5.1 -p *.lua
+          lua5.1 tests/sync.lua
+          lua5.1 tests/raid.lua
+      - name: Build without publishing
+        uses: BigWigsMods/packager@v2
+        with:
+          args: -d

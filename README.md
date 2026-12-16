@@ -1,0 +1,45 @@
+<p align="center"><img src="assets/daddypower-gorilla-curseforge.png" width="128" alt="DaddyPower silverback"></p>
+
+# DaddyPower
+
+Standalone Paladin blessing queue for WoW Forever (16001). Extract the release ZIP into `_forever_/Interface/AddOns`. Disable PallyPower on your own character. DaddyPower pauses if the local PallyPower addon is loaded. Other players can keep using PallyPower Forever.
+
+## First use
+
+Open **/dp** or left-click the minimap icon. No class is assigned by default. Each class has three direct choices, Might, Wisdom and Kings, from left to right. The selected blessing is in full color with an accent frame and underline. Idle choices sit back in grey and unlearned spells are nearly hidden. The number on a class icon counts group members of that class, and a gold corner pip means someone there is missing a blessing. A blue pip on a blessing or aura means another Paladin covers it. A red pip means you both picked the same one. Right-click a class to clear it and its individual overrides. Hover a class icon for individual coverage and other paladins' class assignments. **Sync** or **/dp sync** requests and advertises assignments.
+
+Click an aura icon to assign and cast it. Right-click to remove the assignment. Hover to see other paladins assigned to that aura. The accent frame indicates the assignment even if the cast failed.
+
+Under **Boss Judgements**, choose a Paladin for Light, Wisdom or Crusader. Each player can have one duty. Right-click to clear. Leaders and assistants share changes with DaddyPower users over the separate DPJ1 channel. Other players can plan locally. Boss duties are session-only, require manual application in combat and are invisible to PallyPower-only clients.
+
+The 190 × 36 card appears only when someone needs a blessing: blessing icon, player in class color, and how many are left. Round class icons along the top edge show which classes are still missing one. Drag the counter to move it, click it for assignments or right-click it for settings. Click the player to cast, right-click to skip an unreachable target, or Shift-click for a known Greater Blessing on a class assignment. Greater blessings may affect players with individual overrides. Hover for the full queue. The card hides during combat and refreshes afterward. Dead, invisible, disconnected and unreadable targets are excluded. Check the overview if someone is absent from the queue.
+
+Right-click the minimap icon or enter **/dp settings** for the Blizzard AddOns settings panel. The icon uses the bundled LibDBIcon, so drag it to reposition it and minimap button collectors pick it up. Search Keybindings for **DaddyPower** to bind the overview and next cast. Preferences and your assignments persist per character. By default only group leaders and assistants can change your assignments remotely, with leader privileges disabled in instance groups.
+
+## Battlegrounds
+
+WoW hides other players' buffs from addons in battlegrounds and arenas. There DaddyPower remembers what you cast and what it last saw, and treats everyone else as missing. It cannot see a blessing from another Paladin or one that was dispelled. The card still hides while you are in combat.
+
+## Simulation
+
+Turn on **Simulate a 40-player raid** in settings, or type **/dp sim**, while solo. You lead a pretend raid with five other Paladins and every spell learned. Clicking the card marks the player as blessed and Shift-click covers the class. Nothing is cast or sent. Your real assignments return when you switch it off, join a group, reload or log out.
+
+## Interoperability
+
+The installed PallyPower Forever build uses `PLPWR` over party, raid, instance chat and whispers. DaddyPower responds to REQ and exchanges SELF, FREEASSIGN and NASSIGN data, advertises symbol counts, and accepts ASSIGN, MASSIGN, PASSIGN and CLEAR. It preserves full names and encodes spaces in NASSIGN. It tracks Wisdom, Might, Kings, Light and Sanctuary. Salvation stacks separately on Forever and Sacrifice is temporary. Neither enters the queue. Synced Paladins appear as portrait tabs on the left edge of the window. Hover for the name. Pick one to edit their blessings and aura with ASSIGN, NASSIGN and AASSIGN. That needs lead or assist, or Free Assignment on their side; other tabs are view only. Only Paladins running DaddyPower or PallyPower can be assigned. Sanctity Aura is not in Forever, so its wire slot stays empty. Aura assignments use ASELF and AASSIGN. Raid-wide blessing administration, seals and cooldown sync are outside its scope.
+
+## Verification
+
+Run from the project directory with Lua 5.1.
+
+    luac5.1 -p *.lua
+    lua5.1 tests/sync.lua
+    lua5.1 tests/raid.lua
+
+The tracker coalesces events over 80 ms, checks affected units, and schedules one wake-up for the earliest known renewal. Roster and assignment changes rebuild coverage. There is no permanent update loop. The interface shares its theme and widgets with Dancouncil, Marketplace and BestedXP and follows the EllesmereUI skin, font and accent when that addon is loaded. `python3 tools/build-icons.py` regenerates the bundled art.
+
+Before a raid, test a leader assignment and an individual override with a second player using PallyPower. Check that the cast lands on the displayed name, coverage clears the row, and combat hides the action. To compare CPU usage, profile each addon separately with the same roster, assignments and other addons, using equal idle and rebuff intervals. Record CPU milliseconds per second and memory after warm-up. Mock tests do not measure client CPU.
+
+## Releases
+
+Main branch pushes and pull requests run the Lua tests and build a ZIP without publishing. To release, update the version in `DaddyPower.toc` and the notes in `CHANGELOG.md`, commit and push those changes, then push a matching tag such as `v0.8.2`. The Release workflow runs the tests again and uses BigWigs Packager to publish to GitHub and CurseForge project 1879084. The CurseForge token belongs in the GitHub Actions secret `CF_API_KEY`.

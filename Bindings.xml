@@ -1,0 +1,6 @@
+<Bindings>
+    <Binding name="DADDYPOWER_OVERVIEW" header="DADDYPOWER">
+        DaddyPowerToggle()
+    </Binding>
+    <Binding name="CLICK DaddyPowerNext:LeftButton" header="DADDYPOWER"/>
+</Bindings>

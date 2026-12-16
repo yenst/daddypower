@@ -1,0 +1,36 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check release metadata
+        run: |
+          grep -Fxq '## X-Curse-Project-ID: 1879084' DaddyPower.toc
+          version=$(sed -n 's/^## Version: //p' DaddyPower.toc)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$GITHUB_REF_NAME" == "v$version" ]] || {
+            echo "::error::Release tag must match the TOC version v$version"
+            exit 1
+          }
+      - name: Run Lua tests
+        run: |
+          sudo apt-get install -y lua5.1
+          luac5.1 -p *.lua
+          lua5.1 tests/sync.lua
+          lua5.1 tests/raid.lua
+      - name: Check CurseForge secret
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        run: test -n "$CF_API_KEY"
+      - name: Publish to CurseForge and GitHub
+        uses: BigWigsMods/packager@v2
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}

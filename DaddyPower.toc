@@ -1,0 +1,22 @@
+## Interface: 16001
+## Title: |cfff0b846DaddyPower|r
+## Notes: Compact Paladin blessing queue with PallyPower assignment sync.
+## Author: yenst
+## Version: 0.8.1
+## X-Curse-Project-ID: 1879084
+## IconTexture: Interface\AddOns\DaddyPower\Media\gorilla
+## AddonCompartmentFunc: DaddyPowerToggle
+## OptionalDeps: PallyPower, EllesmereUI, EllesmereUIBlizzardSkin, LibDataBroker-1.1, LibDBIcon-1.0
+## SavedVariablesPerCharacter: DaddyPowerDB
+
+embeds.xml
+
+Theme.lua
+Widgets.lua
+Judgements.lua
+Sync.lua
+Simulation.lua
+Settings.lua
+View.lua
+Core.lua
+Bindings.xml

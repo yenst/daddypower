@@ -1,0 +1,6 @@
+dist/
+Libs/
+.release/
+assets/alternates/
+cf_key.txt
+.env
