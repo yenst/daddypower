@@ -71,6 +71,7 @@ function methods:Show() self.shown = true end
 function methods:Hide() self.shown = false end
 function methods:SetShown(v) self.shown = v end
 function methods:IsShown() return self.shown end
+function methods:SetFrameStrata(value) self.strata = value end
 
 function methods:SetAlpha(a) self._alpha = a end
 function methods:GetAlpha() return self._alpha or 1 end
@@ -176,7 +177,10 @@ local function secureAttr(btn, name, mod, button)
         or a[name]
 end
 
-function IsShiftKeyDown() return false end
+local shiftHeld = false
+function IsShiftKeyDown() return shiftHeld end
+function IsAltKeyDown() return false end
+function IsControlKeyDown() return false end
 
 C_Timer = {
     After = function(_, fn)
@@ -244,6 +248,7 @@ local tocFiles = {
     "Theme.lua",
     "Widgets.lua",
     "Mover.lua",
+    "Launcher.lua",
     "Card.lua",
     "PlanWindow.lua",
     "Minimap.lua",
@@ -259,6 +264,7 @@ if euiSkinCb then
     })
 end
 
+DaddyPowerDB.showLauncher = true -- automatic 0.9.3 default
 eventDispatch("PLAYER_LOGIN")
 flush()
 
@@ -277,6 +283,18 @@ assert(ns.db.position.point == "BOTTOM" and ns.db.position.x == 16 and ns.db.pos
 euiEntry.elem.clearPos()
 assert(ns.db.position == nil)
 
+local launcher = frames.DaddyPowerLauncher
+local launcherSpec = euiRegisteredElements.DaddyPower_Launcher.elem
+assert(not launcher.shown and launcherSpec.getFrame() == launcher)
+assert(ns.db.launcherEnabled == false and ns.db.showLauncher == nil)
+ns.Launcher.SetShown(true)
+assert(launcher.shown and ns.db.launcherEnabled and launcher.strata == "FULLSCREEN_DIALOG")
+launcherSpec.savePos(nil, "CENTER", "CENTER", 51, 72)
+launcherSpec.applyPos()
+assert(launcher._point[4] == 51 and launcher._point[5] == 72 and ns.db.position == nil)
+launcherSpec.clearPos()
+assert(not ns.db.launcherPosition)
+
 -- Spellcast events are filtered to "player" via RegisterUnitEvent.
 assert(unitRegistered.UNIT_SPELLCAST_SENT == "player")
 assert(unitRegistered.UNIT_SPELLCAST_SUCCEEDED == "player")
@@ -285,13 +303,21 @@ local cast = frames.DaddyPowerNext
 assert(auraReads == 40 and not alarmCallback and not pendingTimer)
 assert(cast.attrs.unit == "raid1" and cast.attrs.spell == "19740")
 assert(secureAttr(cast, "type", "", "1") == "spell" and secureAttr(cast, "spell", "", "1") == "19740")
-assert(secureAttr(cast, "type", "shift-", "1") == "spell" and secureAttr(cast, "spell", "shift-", "1") == "25782")
-assert(not secureAttr(cast, "type", "", "2"))
-
--- Right-click skips raid1 -> raid2
+assert(secureAttr(cast, "type", "shift-", "1") == "spell" and secureAttr(cast, "spell", "shift-", "1") == "19740")
+assert(secureAttr(cast, "type", "", "2") == "spell" and secureAttr(cast, "spell", "", "2") == "25782")
+assert(not secureAttr(cast, "type", "shift-", "2"))
+cast.scripts.PreClick(cast, "RightButton", false)
 cast.scripts.PostClick(cast, "RightButton", false)
 flush()
+assert(cast.target == "raid1")
+
+-- Shift-right-click skips raid1 -> raid2, which has an individual override.
+shiftHeld = true
+cast.scripts.PostClick(cast, "RightButton", false)
+shiftHeld = false
+flush()
 assert(cast.attrs.unit == "raid2" and cast.attrs.spell == "19742")
+assert(not secureAttr(cast, "type", "", "2") and not cast.attrs.spell2)
 
 -- 100 burst events coalesce into 1 aura read
 auras.raid2 = { name = "19742", expirationTime = 150 }
@@ -331,18 +357,27 @@ flush()
 assert(not cast.shown and cast.attrs.spell == nil)
 
 -- EllesmereUI Unlock Mode shows a safe non-casting preview when queue is empty, then hides again.
+assert(launcher.shown)
+ns.Launcher.SetShown(false)
+assert(not launcher.shown)
 euiUnlockListeners.DaddyPower_Card(true)
+assert(launcher.shown)
 assert(frames.DaddyPowerCard:GetAlpha() == 1 and cast.shown and cast.attrs.spell == nil)
 euiUnlockListeners.DaddyPower_Card(false)
 assert(frames.DaddyPowerCard:GetAlpha() == 0 and not cast.shown)
+assert(not launcher.shown)
+ns.Launcher.SetShown(true)
 
 -- Standalone Move Mode (/dp move) shows preview + overlay, closes on EUI Unlock or combat.
 SlashCmdList.DADDYPOWER("move")
 assert(ns.Mover.IsActive() and frames.DaddyPowerCard:GetAlpha() == 1)
 assert(ns.Mover.GetOverlay("DaddyPower_Card"):IsShown())
+assert(ns.Mover.GetOverlay("DaddyPower_Launcher"):IsShown())
+assert(launcher.strata == "MEDIUM")
 euiUnlockListeners.DaddyPower_Card(true)
 assert(not ns.Mover.IsActive())
 euiUnlockListeners.DaddyPower_Card(false)
+assert(launcher.shown and launcher.strata == "FULLSCREEN_DIALOG")
 SlashCmdList.DADDYPOWER("move")
 assert(ns.Mover.IsActive())
 combat = true
@@ -370,7 +405,8 @@ assert(cast.shown and cast.attrs.unit == "raid2")
 -- Overview grid, aura, picker, hover tooltips, scale caching
 local origCanControl = ns.Sync.CanControl
 ns.Sync.CanControl = function() return true end
-ns.PlanWindow.Toggle()
+launcher.scripts.OnClick(launcher, "LeftButton")
+assert(frames.DaddyPowerPlan.shown)
 flush()
 
 scaleWrites = 0
@@ -386,6 +422,21 @@ for _, btn in ipairs(buttons) do
     if btn.player and btn.id == 1 then light = btn end
 end
 assert(gridCount == 27 and not wisdom.selected)
+local auto = frames.DaddyPowerPlan.autoAssign
+assert(auto._bare and auto._point[2]._bare and auto._point[3] == "LEFT")
+assert(frames.DaddyPowerPlan.sim._point[2] == auto)
+combat = true
+auto.scripts.OnClick(auto)
+wisdom.scripts.OnMouseWheel(wisdom, -1)
+assert(ns.db.assign[5] == 2 and not ns.db.assign[1])
+combat = false
+wisdom.scripts.OnMouseWheel(wisdom, -1)
+assert(ns.db.assign[5] == 1)
+wisdom.scripts.OnMouseWheel(wisdom, -1)
+assert(ns.db.assign[5] == 2) -- skips unknown Kings
+wisdom.scripts.OnMouseWheel(wisdom, 1)
+assert(ns.db.assign[5] == 1)
+flush()
 
 wisdom.scripts.OnClick(wisdom, "LeftButton")
 flush()
@@ -462,10 +513,13 @@ assert(not devotion.attrs["*type1"] and devotion.selected and wisdom.selected)
 
 local allowControl = false
 ns.Sync.CanControl = function(name) return name == ns.me or allowControl end
+wisdom.scripts.OnMouseWheel(wisdom, 1)
 wisdom.scripts.OnClick(wisdom, "RightButton")
 assert(not sentBless)
 
 allowControl = true
+wisdom.scripts.OnMouseWheel(wisdom, -1)
+assert(sentBless == "raid752" and ns.db.assign[5] == 1)
 wisdom.scripts.OnClick(wisdom, "RightButton")
 flush()
 assert(sentBless == "raid75nil" and not wisdom.selected and ns.db.assign[5] == 1)
@@ -618,13 +672,28 @@ for name in pairs(ns.peers) do
 end
 assert(#ns.sim.members == 40 and peerCount == 5 and ns.spells[3].greater)
 
+auto.scripts.OnClick(auto)
+flush()
+for c = 1, #ns.CLASSES do
+    local counts = { 0, 0, 0 }
+    if ns.db.assign[c] then counts[ns.db.assign[c]] = 1 end
+    for _, peer in pairs(ns.peers) do
+        local id = peer.assign[c]
+        if id then
+            assert(peer.spells[id])
+            counts[id] = counts[id] + 1
+        end
+    end
+    assert(counts[1] == 1 and counts[2] == 1 and counts[3] == 1)
+end
+
 for c = 1, 9 do
     ns.db.assign[c] = 2
 end
 ns.Refresh()
 flush()
 assert(cast.shown and cast.big and cast.target and not cast.attrs.unit)
-assert(not secureAttr(cast, "spell", "", "1") and not secureAttr(cast, "spell", "shift-", "1"))
+assert(not secureAttr(cast, "spell", "", "1") and not secureAttr(cast, "spell", "", "2"))
 assert(not devotion.attrs["*type1"] and peerTab.shown and peerTab.art)
 
 local function remainingSim()
@@ -644,7 +713,6 @@ cast.scripts.PostClick(cast, "LeftButton", false)
 flush()
 assert(remainingSim() == 37)
 
-IsShiftKeyDown = function() return true end
 local function visibleAvatars()
     local n = 0
     for _, avatar in ipairs(frames.DaddyPowerCard.avatars) do
@@ -656,14 +724,35 @@ local function visibleAvatars()
 end
 assert(visibleAvatars() == 9)
 
+local function targetClass()
+    for _, member in ipairs(ns.sim.members) do
+        if member.name == cast.target then return member.c end
+    end
+end
+
+local original = cast.target
+local avatars = frames.DaddyPowerCard.avatars
+local function focus(avatar)
+    avatar.scripts.OnEnter(avatar)
+    avatar.scripts.OnClick(avatar)
+    avatar.scripts.OnLeave(avatar)
+    assert(targetClass() == avatar.classIndex and remainingSim() == 37)
+end
+focus(avatars[1])
+focus(avatars[2])
+avatars[2].scripts.OnClick(avatars[2])
+assert(cast.target == original)
+focus(avatars[9])
+
 local clicks = 0
 while cast.shown do
-    cast.scripts.PostClick(cast, "LeftButton", false)
+    cast.scripts.PostClick(cast, "RightButton", false)
     flush()
     clicks = clicks + 1
     assert(clicks <= 9 and (not cast.shown or visibleAvatars() == 9 - clicks))
 end
 assert(remainingSim() == 0)
+assert(visibleAvatars() == 0 and launcher.shown)
 
 -- PLAYER_LOGOUT silently restores real plan without scheduling a refresh
 eventDispatch("PLAYER_LOGOUT")

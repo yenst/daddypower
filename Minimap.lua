@@ -39,7 +39,7 @@ function Minimap.Init()
         OnTooltipShow = function(tooltip)
             tooltip:AddLine(ns.TITLE, 1, 1, 1)
             tooltip:AddLine("Left-click: Assignments", 0.75, 0.75, 0.75)
-            tooltip:AddLine("Shift-click: Move card", 0.75, 0.75, 0.75)
+            tooltip:AddLine("Shift-click: Move mode", 0.75, 0.75, 0.75)
             tooltip:AddLine("Right-click: Settings", 0.75, 0.75, 0.75)
         end,
     })

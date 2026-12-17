@@ -13,6 +13,10 @@ local MAX_NASSIGN_PAYLOAD = 235
 local BLESSING_WIRE_SLOTS = 6
 local AURA_WIRE_SLOTS = 7
 local REQ_REPLY_COOLDOWN = 2
+local WISDOM, MIGHT, KINGS = 1, 2, 3
+local DEFAULT_ORDER = { KINGS, WISDOM, MIGHT }
+local PHYSICAL_ORDER = { KINGS, MIGHT, WISDOM }
+local PHYSICAL = { WARRIOR = true, ROGUE = true, HUNTER = true }
 
 local ALLOWED_CHANNELS = {
     PARTY = true,
@@ -128,10 +132,20 @@ local function sendAura(target)
     send("ASELF " .. concat(ranksScratch) .. "@" .. (ns.db.aura or 0), target)
 end
 
-local function publish(target)
-    if not IsInGroup() then
-        return
+local function encodeClasses(assign)
+    ns.Wipe(classesScratch)
+    for i = 1, #ns.CLASSES do
+        local id = assign[i]
+        if id and id > 0 then
+            classesScratch[i] = id
+        else
+            classesScratch[i] = "n"
+        end
     end
+    return concat(classesScratch)
+end
+
+local function sendBlessings(target)
     ns.Wipe(ranksScratch)
     for i = 1, BLESSING_WIRE_SLOTS do
         local spell = ns.spells[i]
@@ -142,17 +156,12 @@ local function publish(target)
         end
     end
 
-    ns.Wipe(classesScratch)
-    for i = 1, #ns.CLASSES do
-        local id = ns.db.assign[i]
-        if id and id > 0 then
-            classesScratch[i] = id
-        else
-            classesScratch[i] = "n"
-        end
-    end
+    send("SELF " .. concat(ranksScratch) .. "@" .. encodeClasses(ns.db.assign), target)
+end
 
-    send("SELF " .. concat(ranksScratch) .. "@" .. concat(classesScratch), target)
+local function publish(target)
+    if not IsInGroup() then return end
+    sendBlessings(target)
     sendAura(target)
     send("FREEASSIGN " .. (ns.db.free and "YES" or "NO") .. " | SYMCOUNT " .. getItemCount(SYMBOL_OF_KINGS_ID), target)
 
@@ -329,6 +338,10 @@ function Sync.Broadcast()
     publish()
 end
 
+function Sync.BroadcastBlessings()
+    if IsInGroup() then sendBlessings() end
+end
+
 function Sync.SetAura(auraID)
     ns.db.aura = auraID
     if IsInGroup() then
@@ -370,6 +383,95 @@ function Sync.CanControl(name)
     end
     return not ns.IsInstanceGroup() and ns.IsOfficer("player")
 end
+
+-- One-click blessing assignments --------------------------------------------
+
+local function getCasters()
+    local casters = { { name = ns.me, spells = ns.spells, assign = ns.db.assign } }
+    local fixed = {}
+    for name, peer in pairs(ns.peers) do
+        if Sync.CanControl(name) and peer.spells then
+            casters[#casters + 1] = { name = name, spells = peer.spells, assign = peer.assign }
+        else
+            fixed[#fixed + 1] = peer
+        end
+    end
+    table.sort(casters, function(a, b) return a.name < b.name end)
+    return casters, fixed
+end
+
+-- Prefer a free caster. If necessary, move an earlier blessing to another
+-- caster who knows it. Each search can displace at most two other blessings.
+local function placeBlessing(casters, id, chosen, seen)
+    for _, caster in ipairs(casters) do
+        if caster.spells[id] and not chosen[caster] then
+            chosen[caster] = id
+            return true
+        end
+    end
+    for _, caster in ipairs(casters) do
+        if caster.spells[id] and not seen[caster] then
+            seen[caster] = true
+            if placeBlessing(casters, chosen[caster], chosen, seen) then
+                chosen[caster] = id
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function chooseBlessings(casters, covered, order)
+    local chosen = {}
+    local count = 0
+    for _, id in ipairs(order) do
+        if covered[id] or placeBlessing(casters, id, chosen, {}) then
+            count = count + 1
+        end
+    end
+    return chosen, count
+end
+
+local function assignClass(casters, fixed, index, token)
+    local covered = {}
+    for _, peer in ipairs(fixed) do
+        local id = peer.assign[index]
+        if id and (not peer.spells or peer.spells[id]) then covered[id] = true end
+    end
+    -- Keep the same roles across classes whenever full coverage is possible.
+    local chosen, count = chooseBlessings(casters, covered, DEFAULT_ORDER)
+    if count < #DEFAULT_ORDER and PHYSICAL[token] then
+        chosen, count = chooseBlessings(casters, covered, PHYSICAL_ORDER)
+    end
+    for _, caster in ipairs(casters) do
+        if caster.assign[index] ~= chosen[caster] then
+            caster.assign[index] = chosen[caster]
+            caster.changed = true
+        end
+    end
+    return count
+end
+
+function Sync.AutoAssign()
+    local casters, fixed = getCasters()
+    local total = 0
+    for index, token in ipairs(ns.CLASSES) do
+        total = total + assignClass(casters, fixed, index, token)
+    end
+    for _, caster in ipairs(casters) do
+        if caster.changed and IsInGroup() then
+            if caster.name == ns.me then
+                sendBlessings()
+            else
+                send("PASSIGN " .. caster.name .. "@" .. encodeClasses(caster.assign))
+            end
+        end
+    end
+    ns.Refresh()
+    return total, #ns.CLASSES * #DEFAULT_ORDER
+end
+
+-- Manual assignments --------------------------------------------------------
 
 function Sync.AssignPeer(name, classIndex, blessingID)
     if name == ns.me or not Sync.CanControl(name) then

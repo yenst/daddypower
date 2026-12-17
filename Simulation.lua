@@ -79,7 +79,7 @@ local function buildSimulatedRaid()
             assign = assign,
             normal = {},
             aura = profile.aura,
-            spells = profile.spells,
+            spells = profile.spells or { true, true, true },
             auras = profile.auras,
         }
     end

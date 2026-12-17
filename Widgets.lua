@@ -25,6 +25,7 @@ local EUI_ICONS = {
     sync = EUI_ICON_BASE .. "sync.png",
 }
 W.ICONS = {
+    autoAssign = ICON_BASE .. "auto-assign",
     close = ICON_BASE .. "close",
     down = ICON_BASE .. "down",
     settings = ICON_BASE .. "settings",
@@ -275,10 +276,17 @@ function W.Disc(parent, r, g, b)
 end
 
 function W.Avatar(parent, size, ring)
-    local a = CreateFrame("Frame", nil, parent)
+    local a = CreateFrame("Button", nil, parent)
     a:SetSize(size + ring * 2, size + ring * 2)
+    a:SetHitRectInsets(ring, ring, ring, ring)
     local back = W.Disc(a, Theme.bg[1], Theme.bg[2], Theme.bg[3])
     if back then back:SetAllPoints() end
+    function a:SetSelected(selected)
+        if not back then return end
+        local color = Theme.bg
+        if selected then color = Theme.accent end
+        back:SetColorTexture(color[1], color[2], color[3], 1)
+    end
     local icon = a:CreateTexture(nil, "ARTWORK")
     icon:SetPoint("TOPLEFT", ring, -ring)
     icon:SetPoint("BOTTOMRIGHT", -ring, ring)

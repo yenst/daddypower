@@ -27,13 +27,13 @@ local function addHeader(text, y)
     end
 end
 
-local function addToggle(key, text, y, getter, setter)
+local function addToggle(key, text, y, getter, setter, x)
     local box = W.Toggle(panel, text, getter or function()
         return ns.db[key]
     end, setter or function(value)
         ns.db[key] = value
     end)
-    box:SetPoint("TOPLEFT", 14, -y)
+    box:SetPoint("TOPLEFT", x or 14, -y)
     refreshers[#refreshers + 1] = function()
         box:Update()
     end
@@ -85,6 +85,7 @@ local function populate()
         ns.Schedule()
     end)
     addToggle("minimap", "Show minimap button", 136, ns.Minimap.IsShown, ns.Minimap.SetShown)
+    addToggle("launcherEnabled", "Show gorilla button", 136, nil, ns.Launcher.SetShown, 338)
     addSlider("scale", "Scale", 174, 60, 160, 5, 100, "%", ns.Schedule)
     addSlider("early", "Ask for a rebuff before it expires", 220, 0, 120, 5, 1, " sec", ns.Refresh)
 
@@ -116,18 +117,18 @@ local function populate()
     end)
     openBtn:SetPoint("TOPLEFT", 16, -452)
 
-    local moveBtn = W.Button(panel, "Move card", 104, 24, function()
+    local moveBtn = W.Button(panel, "Move mode", 104, 24, function()
         ns.Mover.Toggle()
     end)
     moveBtn:SetPoint("LEFT", openBtn, "RIGHT", 8, 0)
     refreshers[#refreshers + 1] = function()
         local moving = ns.Mover and ns.Mover.IsActive()
-        moveBtn.text:SetText(moving and "Done moving" or "Move card")
+        moveBtn.text:SetText(moving and "Done moving" or "Move mode")
         moveBtn:SetSelected(moving == true)
     end
 
-    local resetBtn = W.Button(panel, "Reset position", 108, 24, function()
-        ns.Card.ResetPosition()
+    local resetBtn = W.Button(panel, "Reset positions", 116, 24, function()
+        ns.Mover.ResetAll()
     end)
     resetBtn:SetPoint("LEFT", moveBtn, "RIGHT", 8, 0)
 
@@ -135,9 +136,9 @@ local function populate()
     keys:SetPoint("TOPLEFT", 18, -488)
     refreshers[#refreshers + 1] = function()
         if Theme.ellesmere then
-            keys:SetText("/dp opens assignments · /dp move or EllesmereUI Unlock Mode moves the card.")
+            keys:SetText("/dp opens assignments · /dp move or EllesmereUI Unlock Mode moves the card and button.")
         else
-            keys:SetText("/dp opens assignments · /dp move repositions the card.")
+            keys:SetText("/dp opens assignments · /dp move repositions the card and button.")
         end
     end
 

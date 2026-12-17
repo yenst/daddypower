@@ -224,7 +224,7 @@ local function ensureBar()
 
     bar.hint = W.Text(bar, 9, Theme.muted, "LEFT")
     bar.hint:SetPoint("TOPLEFT", bar.title, "BOTTOMLEFT", 0, -3)
-    bar.hint:SetText("Drag card to move · Right-click to reset")
+    bar.hint:SetText("Drag to move · Right-click to reset")
 
     bar.doneBtn = W.Button(bar, "Done", 58, 22, function()
         Mover.SetActive(false)
@@ -406,7 +406,7 @@ function Mover.ResetAll()
         end
     end
     Mover.RefreshOverlays()
-    ns.Print("Card position reset.")
+    ns.Print("Card and button positions reset.")
 end
 
 function Mover.OnCombatStart()

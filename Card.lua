@@ -34,6 +34,8 @@ local card
 local missingQueue = {}
 local lastTracked = 0
 local skippedName
+local selectedClass
+local hoveredAvatar
 local lastUnit, lastName, lastSpell, lastBig
 local lastCount, lastFill, lastScale, lastVisible, lastDueMask
 local dueClasses = {}
@@ -118,9 +120,9 @@ local function showQueueTooltip(self)
     end
     if self == card.cast then
         if self.big then
-            GameTooltip:AddDoubleLine("Shift-click", inlineIcon(self.bigIcon), 0.6, 0.6, 0.6, 1, 1, 1)
+            GameTooltip:AddDoubleLine("Right-click", inlineIcon(self.bigIcon), 0.6, 0.6, 0.6, 1, 1, 1)
         end
-        GameTooltip:AddLine("Right-click to skip", 0.6, 0.6, 0.6)
+        GameTooltip:AddLine("Shift-right-click to skip", 0.6, 0.6, 0.6)
     else
         GameTooltip:AddLine("Click to assign", 0.6, 0.6, 0.6)
     end
@@ -131,12 +133,49 @@ local function hideTooltip()
     GameTooltip:Hide()
 end
 
--- Holding Shift over the card previews the Greater Blessing it will cast.
-local function paintSpellIcon(cast)
-    if cast.hot and cast.big and IsShiftKeyDown() then
-        cast.icon:SetTexture(cast.bigIcon)
+local function isCastClick(self, mouse)
+    if mouse == "LeftButton" then
+        return true
+    end
+    return mouse == "RightButton" and self.big and not IsShiftKeyDown()
+        and not IsAltKeyDown() and not IsControlKeyDown()
+end
+
+local function beforeCast(self, mouse, down)
+    if unlockActive or ns.sim or InCombatLockdown() or down ~= useKeyDown() then
+        return
+    end
+    if isCastClick(self, mouse) then
+        self._aimedInPreClick = true
+        ns.Aim(self.target, true, mouse == "RightButton")
+    end
+end
+
+local function afterCast(self, mouse, down)
+    if unlockActive or InCombatLockdown() then
+        return
+    end
+    -- Decide once per click, even if Shift changes before button release.
+    if ns.sim then
+        if down then
+            return
+        end
+    elseif down ~= useKeyDown() then
+        return
+    end
+    if mouse == "RightButton" and IsShiftKeyDown() then
+        skippedName = self.target
+        ns.Schedule()
+    elseif not isCastClick(self, mouse) then
+        return
+    elseif ns.sim then
+        ns.Sim.Cast(self.target, mouse == "RightButton")
     else
-        cast.icon:SetTexture(cast.small)
+        if not self._aimedInPreClick then
+            ns.Aim(self.target, true, mouse == "RightButton")
+        end
+        self._aimedInPreClick = nil
+        ns.Schedule()
     end
 end
 
@@ -171,43 +210,12 @@ local function buildCastButton(parent)
         if unlockActive then
             return
         end
-        self.hot = true
-        self:RegisterEvent("MODIFIER_STATE_CHANGED")
-        paintSpellIcon(self)
         showQueueTooltip(self)
         ns.Schedule() -- re-check range before the click
     end)
-    cast:SetScript("OnLeave", function(self)
-        self.hot = false
-        self:UnregisterEvent("MODIFIER_STATE_CHANGED")
-        paintSpellIcon(self)
-        hideTooltip()
-    end)
-    cast:SetScript("OnEvent", paintSpellIcon)
-    cast:SetScript("PreClick", function(self, mouse, down)
-        if not unlockActive and not ns.sim and mouse == "LeftButton" and down == useKeyDown() and not InCombatLockdown() then
-            self._aimedInPreClick = true
-            ns.Aim(self.target, true, self.big and IsShiftKeyDown())
-        end
-    end)
-    cast:SetScript("PostClick", function(self, mouse, down)
-        if unlockActive then
-            return
-        end
-        if mouse == "RightButton" and not down and not InCombatLockdown() then
-            skippedName = self.target
-            ns.Schedule()
-        elseif ns.sim and mouse == "LeftButton" and not down then
-            ns.Sim.Cast(self.target, self.big and IsShiftKeyDown())
-        elseif mouse == "LeftButton" and down == useKeyDown() and not InCombatLockdown() then
-            if self._aimedInPreClick then
-                self._aimedInPreClick = nil
-            else
-                ns.Aim(self.target, true, self.big and IsShiftKeyDown())
-            end
-            ns.Schedule()
-        end
-    end)
+    cast:SetScript("OnLeave", hideTooltip)
+    cast:SetScript("PreClick", beforeCast)
+    cast:SetScript("PostClick", afterCast)
     return cast
 end
 
@@ -255,12 +263,52 @@ local function buildCounterButton(parent)
     return side
 end
 
+local function showClassTooltip(self)
+    if unlockActive then return end
+    hoveredAvatar = self
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(ns.ClassName(self.classIndex))
+    for _, member in ipairs(missingQueue) do
+        if member.c == self.classIndex then
+            GameTooltip:AddDoubleLine(member.name, inlineIcon(member.spell.icon), 1, 1, 1, 1, 1, 1)
+        end
+    end
+    if selectedClass == self.classIndex then
+        GameTooltip:AddLine("Click to return to all classes")
+    else
+        GameTooltip:AddLine("Click to focus this class")
+    end
+    GameTooltip:Show()
+end
+
+local function leaveClass(self)
+    if hoveredAvatar ~= self then return end
+    hoveredAvatar = nil
+    if GameTooltip:IsOwned(self) then hideTooltip() end
+end
+
+local function toggleClass(self)
+    if unlockActive or InCombatLockdown() then return end
+    if selectedClass == self.classIndex then
+        selectedClass = nil
+    else
+        selectedClass = self.classIndex
+    end
+    skippedName = nil
+    lastDueMask = nil
+    Card.Render(missingQueue, lastTracked)
+end
+
 local function buildAvatars(parent)
     -- Classes still missing a blessing, stacked along the top border.
     local avatars = {}
     local baseLevel = parent:GetFrameLevel() or 0
     for i = 1, #ns.CLASSES do
         local avatar = W.Avatar(parent, AVATAR_SIZE, AVATAR_RING)
+        avatar:SetScript("OnClick", toggleClass)
+        avatar:SetScript("OnEnter", showClassTooltip)
+        avatar:SetScript("OnLeave", leaveClass)
+        avatar:SetScript("OnHide", leaveClass)
         avatar:SetPoint("CENTER", parent, "TOPLEFT", AVATAR_BASE_X + (i - 1) * AVATAR_STEP_X, AVATAR_OFFSET_Y)
         avatar:SetFrameLevel(baseLevel + 20 - i) -- left sits in front
         avatar:Hide()
@@ -287,6 +335,7 @@ local function onEllesmereUnlockChanged(active)
     if euiUnlockActive and ns.Mover then
         ns.Mover.OnEllesmereUnlock(true)
     end
+    ns.Launcher.SetMoving(euiUnlockActive)
     syncUnlockState()
 end
 
@@ -355,14 +404,20 @@ local function registerWithEllesmere()
         clearPosition = clearPos,
         applyPosition = applyPosition,
     }
-    local elem = (type(eui.MakeUnlockElement) == "function") and eui.MakeUnlockElement(spec) or spec
-    pcall(eui.RegisterUnlockElements, eui, { elem }, ns.TITLE)
+    local elements = { spec, ns.Launcher.UnlockSpec() }
+    if type(eui.MakeUnlockElement) == "function" then
+        for i, element in ipairs(elements) do
+            elements[i] = eui.MakeUnlockElement(element) or element
+        end
+    end
+    pcall(eui.RegisterUnlockElements, eui, elements, ns.TITLE)
     if type(eui.RegisterUnlockModeListener) == "function" then
         pcall(eui.RegisterUnlockModeListener, eui, "DaddyPower_Card", onEllesmereUnlockChanged)
     end
 end
 
 local function createCard()
+    ns.Launcher.Init()
     card = CreateFrame("Frame", "DaddyPowerCard", UIParent)
     card:SetSize(CARD_W, CARD_H)
     card:SetClampedToScreen(true)
@@ -425,8 +480,11 @@ local function renderAvatars(queue)
     for classIndex, token in ipairs(ns.CLASSES) do
         if dueClasses[classIndex] then
             shown = shown + 1
-            card.avatars[shown]:SetClass(token)
-            card.avatars[shown]:Show()
+            local avatar = card.avatars[shown]
+            avatar.classIndex = classIndex
+            avatar:SetClass(token)
+            avatar:SetSelected(selectedClass == classIndex)
+            avatar:Show()
         end
     end
     for i = shown + 1, #card.avatars do
@@ -434,11 +492,18 @@ local function renderAvatars(queue)
     end
 end
 
+local function inRange(member)
+    if not member.unit or not (C_Spell and C_Spell.IsSpellInRange) then return true end
+    local ok, value = pcall(C_Spell.IsSpellInRange, member.spell.name, member.unit)
+    return not ok or ns.IsSecret(value) or value ~= false
+end
+
 -- First in line after a skipped player, preferring whoever is in range.
 local function pickNextTarget(queue)
     local count = #queue
     if count == 0 then
         skippedName = nil
+        selectedClass = nil
         return nil
     end
 
@@ -455,20 +520,18 @@ local function pickNextTarget(queue)
         end
     end
 
-    local isSpellInRange = C_Spell and C_Spell.IsSpellInRange
-    if isSpellInRange then
-        for offset = 0, count - 1 do
-            local member = queue[((start + offset) % count) + 1]
-            if not member.unit then
-                return member
-            end
-            local ok, inRange = pcall(isSpellInRange, member.spell.name, member.unit)
-            if not ok or ns.IsSecret(inRange) or inRange ~= false then
-                return member
-            end
+    local first
+    for offset = 0, count - 1 do
+        local member = queue[((start + offset) % count) + 1]
+        if not selectedClass or member.c == selectedClass then
+            first = first or member
+            if inRange(member) then return member end
         end
     end
-    return queue[(start % count) + 1]
+    if first then return first end
+    -- The focused class is covered. Resume the whole queue.
+    selectedClass = nil
+    return pickNextTarget(queue)
 end
 
 local function updateCastAttributes(cast, member)
@@ -494,12 +557,15 @@ local function updateCastAttributes(cast, member)
     cast.bigIcon = big and member.spell.greaterIcon or nil
     cast:SetAttribute("unit", unit)
     cast:SetAttribute("spell", spell)
-    cast:SetAttribute("shift-spell1", spell and (big or spell) or nil)
+    -- Plain type2 excludes Shift-right-click. Disable it for individual overrides
+    -- so the generic spell attribute cannot turn a Greater click into a small cast.
+    cast:SetAttribute("type2", spell and big and "spell" or nil)
+    cast:SetAttribute("spell2", spell and big)
 
     if member then
         local r, g, b = Theme.ClassColor(ns.CLASSES[member.c])
         cast.small = member.spell.icon
-        paintSpellIcon(cast)
+        cast.icon:SetTexture(cast.small)
         cast.name:SetText(name)
         cast.name:SetTextColor(r, g, b)
         card.strip:SetColorTexture(r, g, b, 1)
@@ -594,6 +660,10 @@ function Card.Render(queue, tracked)
     updateCastAttributes(card.cast, nextMember)
 
     if not visible then
+        if lastDueMask then
+            for _, avatar in ipairs(card.avatars) do avatar:Hide() end
+            lastDueMask = nil
+        end
         return
     end
 
@@ -620,5 +690,7 @@ function Card.Render(queue, tracked)
         showQueueTooltip(card.cast)
     elseif GameTooltip:IsOwned(card.plan) then
         showQueueTooltip(card.plan)
+    elseif hoveredAvatar and GameTooltip:IsOwned(hoveredAvatar) then
+        showClassTooltip(hoveredAvatar)
     end
 end

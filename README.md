@@ -6,13 +6,19 @@ Standalone Paladin blessing queue for WoW Forever (16001). Extract the release Z
 
 ## First use
 
-Open **/dp** or left-click the minimap icon. No class is assigned by default. Each class has three direct choices, Might, Wisdom and Kings, from left to right. The selected blessing is in full color with an accent frame and underline. Idle choices sit back in grey and unlearned spells are nearly hidden. The number on a class icon counts group members of that class, and a gold corner pip means someone there is missing a blessing. A blue pip on a blessing or aura means another Paladin covers it. A red pip means you both picked the same one. Right-click a class to clear it and its individual overrides. Hover a class icon for individual coverage and other paladins' class assignments. **Sync** or **/dp sync** requests and advertises assignments.
+Click the minimap icon or type **/dp** to open assignments. To add a floating shortcut, enable **Show gorilla button** in **/dp settings**. Left-click the gorilla for assignments and right-click for settings. Use **/dp move** or EllesmereUI Unlock Mode to position the gorilla and card independently. No class is assigned by default. Each class has three direct choices, Might, Wisdom and Kings, from left to right. The selected blessing is in full color with an accent frame and underline. Idle choices sit back in grey and unlearned spells are nearly hidden. The number on a class icon counts group members of that class, and a gold corner pip means someone there is missing a blessing. A blue pip on a blessing or aura means another Paladin covers it. A red pip means you both picked the same one. Right-click a class to clear it and its individual overrides. Hover a class icon for individual coverage and other paladins' class assignments. **Sync** or **/dp sync** requests and advertises assignments.
+
+Scroll over a class icon or its blessing choices to cycle through learned spells for the selected Paladin. Scroll down to move right or up to move left.
+
+**Auto Assign** replaces class blessings once for you and every synced Paladin you can edit. It aims to give each class Kings, Wisdom and Might once each. If coverage is limited, Kings comes first, followed by Might for Warriors, Rogues and Hunters or Wisdom for everyone else. Extra Paladins can be left unassigned. Locked plans and plans without spell data stay in place. Use **Sync** first if someone is missing.
+
+Auto Assign keeps individual overrides, auras and boss Judgements intact. The chat summary counts planned blessings across all nine classes. Cast them using the blessing card.
 
 Click an aura icon to assign and cast it. Right-click to remove the assignment. Hover to see other paladins assigned to that aura. The accent frame indicates the assignment even if the cast failed.
 
 Under **Boss Judgements**, choose a Paladin for Light, Wisdom or Crusader. Each player can have one duty. Right-click to clear. Leaders and assistants share changes with DaddyPower users over the separate DPJ1 channel. Other players can plan locally. Boss duties are session-only, require manual application in combat and are invisible to PallyPower-only clients.
 
-The 190 × 36 card appears only when someone needs a blessing: blessing icon, player in class color, and how many are left. Round class icons along the top edge show which classes are still missing one. Drag the counter to move it, click it for assignments or right-click it for settings. Click the player to cast, right-click to skip an unreachable target, or Shift-click for a known Greater Blessing on a class assignment. Greater blessings may affect players with individual overrides. Hover for the full queue. The card hides during combat and refreshes afterward. Dead, invisible, disconnected and unreadable targets are excluded. Check the overview if someone is absent from the queue.
+The 190 × 36 card appears only when someone needs a blessing: blessing icon, player in class color, and how many are left. Round class icons along the top edge show which classes are still missing one. Drag the counter to move it, click it for assignments or right-click it for settings. Hover a class to see who still needs a blessing. Click to focus that class until it is covered, or click it again to return to the whole queue. Left-click the player for a normal blessing, right-click for a known Greater Blessing on a class assignment, or Shift-right-click to skip. Greater blessings may affect players with individual overrides. Hover for the full queue. The card hides during combat and refreshes afterward. Dead, invisible, disconnected and unreadable targets are excluded. Check the overview if someone is absent from the queue.
 
 Right-click the minimap icon or enter **/dp settings** for the Blizzard AddOns settings panel. The icon uses the bundled LibDBIcon, so drag it to reposition it and minimap button collectors pick it up. Search Keybindings for **DaddyPower** to bind the overview and next cast. Preferences and your assignments persist per character. By default only group leaders and assistants can change your assignments remotely, with leader privileges disabled in instance groups.
 
@@ -22,7 +28,7 @@ WoW hides other players' buffs from addons in battlegrounds and arenas. There Da
 
 ## Simulation
 
-Turn on **Simulate a 40-player raid** in settings, or type **/dp sim**, while solo. You lead a pretend raid with five other Paladins and every spell learned. Clicking the card marks the player as blessed and Shift-click covers the class. Nothing is cast or sent. Your real assignments return when you switch it off, join a group, reload or log out.
+Turn on **Simulate a 40-player raid** in settings, or type **/dp sim**, while solo. You lead a pretend raid with five other Paladins and every spell learned. Clicking the card marks the player as blessed and right-click covers the class. Nothing is cast or sent. Your real assignments return when you switch it off, join a group, reload or log out.
 
 ## Interoperability
 

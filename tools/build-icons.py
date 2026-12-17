@@ -52,6 +52,14 @@ def gear(d, _):
     d.ellipse([c - 34, c - 34, c + 34, c + 34], fill=CLEAR)
 
 
+def auto_assign(d, _):
+    for x, y, radius in [(100, 146, 98), (194, 54, 46), (212, 188, 34)]:
+        inset = radius // 3
+        d.polygon([(x, y - radius), (x + inset, y - inset), (x + radius, y),
+                   (x + inset, y + inset), (x, y + radius), (x - inset, y + inset),
+                   (x - radius, y), (x - inset, y - inset)], fill=WHITE)
+
+
 def sync(d, _):
     box = [52, 52, 204, 204]
     d.arc(box, start=200, end=340, fill=WHITE, width=W)
@@ -98,4 +106,5 @@ if __name__ == "__main__":
     save_glyph("down", lambda d, _: round_cap(d, [(56, 94), (128, 166), (200, 94)]))
     save_glyph("settings", gear)
     save_glyph("sync", sync)
+    save_glyph("auto-assign", auto_assign)
     logo()

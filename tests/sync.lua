@@ -181,4 +181,36 @@ assert(ns.db.normal[2] and ns.db.normal[2]["Other Pal"] == 1)
 receive("NASSIGN My_Name 2 Other_Pal 0")
 assert(ns.db.normal[2] == nil)
 
+-- Move Kings off the only Might caster to cover all three blessings.
+ns.spells = { nil, { rank = 1 }, { rank = 1 } }
+ns.db.assign = {}
+ns.db.normal[1] = { Tank = 1 }
+ns.db.aura = 2
+ns.judges[1] = ns.me
+local wisdom = { spells = { true }, assign = {}, aura = 1 }
+local kings = { spells = { false, false, true }, assign = {}, normal = { { Tank = 2 } } }
+ns.peers = { ["Other Pal"] = wisdom, ["Our Lead"] = kings }
+before = #sent
+local filled, total = ns.Sync.AutoAssign()
+assert(filled == 27 and total == 27)
+assert(#sent == before + 3)
+assert(sent[before + 1][1]:match("^SELF .+@222222222$"))
+assert(sent[before + 2][1] == "PASSIGN Other Pal@111111111")
+assert(sent[before + 3][1] == "PASSIGN Our Lead@333333333")
+assert(ns.db.normal[1].Tank == 1 and kings.normal[1].Tank == 2)
+assert(ns.db.aura == 2 and wisdom.aura == 1 and ns.judges[1] == ns.me)
+ns.Sync.AutoAssign()
+assert(#sent == before + 3)
+
+-- A locked caster's Kings already covers every class. No duplicate Kings.
+isLead = false
+ns.peers = { ["Our Lead"] = kings }
+ns.spells[1] = { rank = 1 }
+ns.Sync.AutoAssign()
+assert(ns.db.assign[1] == 2 and ns.db.assign[3] == 1 and kings.assign[1] == 3)
+assert(#sent == before + 4)
+ns.peers = {}
+assert(ns.Sync.AutoAssign() == 9)
+for i = 1, #ns.CLASSES do assert(ns.db.assign[i] == 3) end
+
 print("Sync tests passed")

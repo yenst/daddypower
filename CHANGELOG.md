@@ -1,3 +1,11 @@
+## 0.9.6
+
+- **New blessing controls** on the card. Left-click for a normal blessing, right-click for Greater and Shift-right-click to skip.
+- Click the **Auto Assign** sparkle beside Sync in the assignments header to distribute Kings, Wisdom and Might across editable Paladins. Individual overrides, auras and boss Judgements stay unchanged.
+- Scroll over a class or blessing in the assignments window to cycle through learned blessings.
+- Hover a class on the card to see who needs a blessing. Click to focus that class and click again to return to the full queue.
+- Enable **Show gorilla button** in **/dp settings** for a floating shortcut to assignments. Move it independently in EllesmereUI Unlock Mode or with **/dp move**. It starts hidden.
+
 ## 0.9.2
 
 - Fixed a duplicate DaddyPower keybinding header warning on load. Both keybindings keep their existing assignments.

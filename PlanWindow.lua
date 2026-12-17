@@ -14,6 +14,8 @@ local GAP = 6
 local SECTION_GAP = 12
 local AURA_SIZE = 36
 local AURA_STEP = 41
+local HEADER_ICON_SIZE = 22
+local HEADER_ICON_GAP = 2
 local JUDGE_H = 36
 local BODY_H = 3 * CELL_H + 2 * GAP + SECTION_GAP + AURA_SIZE + SECTION_GAP + JUDGE_H + PAD
 
@@ -165,6 +167,9 @@ local function blessingTooltip(btn)
     if not knowsSpell(activeName, "spells", btn.id) then
         GameTooltip:AddLine("Not learned", 0.6, 0.6, 0.6)
     end
+    if ns.Sync.CanControl(activeName) then
+        GameTooltip:AddLine("Scroll to change blessing", 0.6, 0.6, 0.6)
+    end
 end
 
 local function auraTooltip(btn)
@@ -177,7 +182,7 @@ local function auraTooltip(btn)
     end
 end
 
-local function onChooseBlessing(btn, mouse)
+local function setBlessing(classIndex, blessingID)
     if InCombatLockdown() then
         return
     end
@@ -185,22 +190,52 @@ local function onChooseBlessing(btn, mouse)
     if not ns.Sync.CanControl(activeName) then
         return
     end
-    local blessingID = btn.id
-    if mouse == "RightButton" then
-        blessingID = nil
-    elseif not knowsSpell(activeName, "spells", blessingID) then
+    if blessingID and not knowsSpell(activeName, "spells", blessingID) then
         return
     end
     if activeName ~= ns.me then
-        ns.Sync.AssignPeer(activeName, btn.c, blessingID)
+        ns.Sync.AssignPeer(activeName, classIndex, blessingID)
         return
     end
     if not blessingID then
-        ns.Sync.ClearOverrides(btn.c)
+        ns.Sync.ClearOverrides(classIndex)
     end
-    activePlan.assign[btn.c] = blessingID
-    ns.Sync.Broadcast()
+    activePlan.assign[classIndex] = blessingID
+    ns.Sync.BroadcastBlessings()
     ns.Refresh()
+end
+
+local function onChooseBlessing(btn, mouse)
+    if mouse == "RightButton" then
+        setBlessing(btn.c, nil)
+    else
+        setBlessing(btn.c, btn.id)
+    end
+end
+
+local function cycleBlessing(self, delta)
+    if InCombatLockdown() or delta == 0 then return end
+    local name, plan = getSelectedPlan()
+    if not ns.Sync.CanControl(name) then return end
+    local current = plan.assign[self.c]
+    local step = delta > 0 and -1 or 1
+    local start = step > 0 and 0 or 1
+    for i, id in ipairs(BLESSING_ORDER) do
+        if id == current then start = i end
+    end
+    for offset = 1, #BLESSING_ORDER do
+        local id = BLESSING_ORDER[(start - 1 + step * offset) % #BLESSING_ORDER + 1]
+        if id ~= current and knowsSpell(name, "spells", id) then
+            setBlessing(self.c, id)
+            return
+        end
+    end
+end
+
+local function enableCycling(widget, classIndex)
+    widget.c = classIndex
+    widget:EnableMouseWheel(true)
+    widget:SetScript("OnMouseWheel", cycleBlessing)
 end
 
 local function onClassTileClick(self, mouse)
@@ -553,6 +588,7 @@ end
 local function buildClassGrid(body)
     for classIndex, token in ipairs(ns.CLASSES) do
         local cell = W.Panel(body, "inset")
+        enableCycling(cell, classIndex)
         cell:SetSize(CELL_W, CELL_H)
         local col = (classIndex - 1) % 3
         local rowIdx = floor((classIndex - 1) / 3)
@@ -560,7 +596,7 @@ local function buildClassGrid(body)
 
         local row = W.Tile(cell, 34, onClassTileClick, classTooltip)
         row:SetPoint("LEFT", 5, 0)
-        row.c = classIndex
+        enableCycling(row, classIndex)
         row.vivid = true
         W.ClassIcon(row.icon, token)
 
@@ -574,12 +610,30 @@ local function buildClassGrid(body)
             local btn = W.Tile(cell, 32, onChooseBlessing, blessingTooltip)
             btn:SetPoint("LEFT", 46 + (j - 1) * 34, 0)
             btn.icon:SetTexture((spell and spell.icon) or (ICON_PREFIX .. FALLBACK_ICONS[blessingID]))
-            btn.c = classIndex
+            enableCycling(btn, classIndex)
             btn.id = blessingID
             row.buttons[blessingID] = btn
         end
         rows[classIndex] = row
     end
+end
+
+local function buildAutoButton(bar, syncBtn)
+    local btn = W.GlyphButton(bar, "autoAssign", HEADER_ICON_SIZE, function()
+        if InCombatLockdown() then return end
+        local assigned, total = ns.Sync.AutoAssign()
+        ns.Print("Auto Assign filled " .. assigned .. " of " .. total .. " class blessing slots.")
+    end, nil, true)
+    btn:SetPoint("RIGHT", syncBtn, "LEFT", -HEADER_ICON_GAP, 0)
+    btn:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Auto Assign Blessings")
+        GameTooltip:AddLine("Replace class blessings for all Paladins you can edit.")
+        GameTooltip:AddLine("Split Kings, Wisdom and Might using synced spells.")
+        GameTooltip:AddLine("Keeps individual overrides, auras and Judgements.")
+        GameTooltip:Show()
+    end)
+    return btn
 end
 
 local function createPanel()
@@ -590,24 +644,25 @@ local function createPanel()
     local width = PAD * 2 + CELL_W * 3 + GAP * 2
     panel = W.Window("DaddyPowerPlan", holder, width, W.TITLE_BAR_HEIGHT + 10 + BODY_H)
 
-    local settingsBtn = W.GlyphButton(panel.bar, "settings", 22, function()
+    local settingsBtn = W.GlyphButton(panel.bar, "settings", HEADER_ICON_SIZE, function()
         panel:Hide()
         ns.Settings.Open()
     end, "Settings", true)
     settingsBtn:SetPoint("RIGHT", -26, 0)
 
-    local syncBtn = W.GlyphButton(panel.bar, "sync", 22, function()
+    local syncBtn = W.GlyphButton(panel.bar, "sync", HEADER_ICON_SIZE, function()
         ns.Sync.Request()
         ns.Sync.Broadcast()
     end, "Sync", true)
-    syncBtn:SetPoint("RIGHT", settingsBtn, "LEFT", -2, 0)
+    syncBtn:SetPoint("RIGHT", settingsBtn, "LEFT", -HEADER_ICON_GAP, 0)
+    panel.autoAssign = buildAutoButton(panel.bar, syncBtn)
 
     panel.who = W.Text(panel.bar, 13)
     panel.who:SetPoint("LEFT", panel.title, "RIGHT", 10, 0)
     panel.who:SetTextColor(Theme.ClassColor("PALADIN"))
 
     panel.sim = W.Text(panel.bar, 11, PEER_COLOR)
-    panel.sim:SetPoint("RIGHT", syncBtn, "LEFT", -8, 0)
+    panel.sim:SetPoint("RIGHT", panel.autoAssign, "LEFT", -8, 0)
     panel.sim:SetText("Simulation")
 
     local body = CreateFrame("Frame", nil, panel)
