@@ -744,6 +744,28 @@ end
 
 -- Window --------------------------------------------------------------------
 
+-- A secure parent can disappear mid-drag without delivering OnDragStop.
+-- PLAYER_REGEN_ENABLED finishes any interrupted drag outside lockdown.
+local movingFrame
+
+function W.StartDrag(frame, onStart)
+    if InCombatLockdown() then return end
+    movingFrame = frame
+    if onStart then
+        onStart(frame)
+    else
+        frame:StartMoving()
+    end
+end
+
+function W.StopDrag(frame)
+    if not movingFrame or InCombatLockdown() then return false end
+    if frame and frame ~= movingFrame then return false end
+    movingFrame:StopMovingOrSizing()
+    movingFrame = nil
+    return true
+end
+
 local function makeCloseButton(bar, frame)
     local close = CreateFrame("Button", nil, bar)
     close:SetSize(22, 22)
@@ -771,7 +793,9 @@ local function makeCloseButton(bar, frame)
             tex:SetVertexColor(1, 1, 1, 0.65)
         end)
     end
-    close:SetScript("OnClick", function() frame:Hide() end)
+    close:SetScript("OnClick", function()
+        if not InCombatLockdown() then frame:Hide() end
+    end)
     return close
 end
 
@@ -815,10 +839,8 @@ function W.Window(globalName, parent, width, height)
     end
     bar:EnableMouse(true)
     bar:RegisterForDrag("LeftButton")
-    bar:SetScript("OnDragStart", function()
-        if not InCombatLockdown() then frame:StartMoving() end
-    end)
-    bar:SetScript("OnDragStop", function() frame:StopMovingOrSizing() end)
+    bar:SetScript("OnDragStart", function() W.StartDrag(frame) end)
+    bar:SetScript("OnDragStop", function() W.StopDrag(frame) end)
 
     local topRule = W.Line(bar)
     topRule:SetPoint("BOTTOMLEFT")

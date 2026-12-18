@@ -25,6 +25,9 @@ local TAB_ROWS = 7
 local PICK_W = 150
 local PICK_H = 22
 local PICK_ROWS = 10
+local MEMBER_W = 260
+local MEMBER_H = 26
+local MEMBER_ICON = 22
 local TAKEN_CLASS_STRIDE = 8
 
 local BLESSING_ORDER = { 2, 1, 3 } -- Might, Wisdom, Kings
@@ -56,6 +59,8 @@ local unpack = unpack
 
 local panel
 local picker
+local flyout
+local memberRows = {}
 local selectedPaladin
 local pendingOpen = false
 local lastPanelScale
@@ -124,6 +129,8 @@ end
 
 local function classTooltip(row)
     local classIndex = row.c
+    local activeName, activePlan = getSelectedPlan()
+    local overrides = activePlan.normal[classIndex]
     GameTooltip:SetText(ns.ClassName(classIndex), Theme.ClassColor(ns.CLASSES[classIndex]))
     local anyMember = false
     for _, member in ipairs(membersRef) do
@@ -139,8 +146,13 @@ local function classTooltip(row)
             elseif member.id then
                 label = "Not learned"
             end
-            if member.specific then
-                label = ns.BLESSING_LABELS[member.id] .. "  ·  " .. label
+            local id = overrides and overrides[member.name]
+            if activeName ~= ns.me then
+                label = ns.BLESSING_LABELS[id or activePlan.assign[classIndex]] or "Unassigned"
+                if id then label = label .. " (override)" end
+                color = Theme.muted
+            elseif id then
+                label = ns.BLESSING_LABELS[id] .. "  ·  " .. label
             end
             GameTooltip:AddDoubleLine(member.name, label, 1, 1, 1, color[1], color[2], color[3])
         end
@@ -154,9 +166,9 @@ local function classTooltip(row)
                 PEER_COLOR[1], PEER_COLOR[2], PEER_COLOR[3], 0.82, 0.82, 0.82)
         end
     end
-    local activeName, activePlan = getSelectedPlan()
-    if activePlan.assign[classIndex] and ns.Sync.CanControl(activeName) then
-        GameTooltip:AddLine("Right-click to clear", 0.6, 0.6, 0.6)
+    if anyMember then GameTooltip:AddLine("Click for individual overrides") end
+    if (activePlan.assign[classIndex] or overrides) and ns.Sync.CanControl(activeName) then
+        GameTooltip:AddLine("Right-click to clear class and overrides", 0.6, 0.6, 0.6)
     end
 end
 
@@ -238,11 +250,168 @@ local function enableCycling(widget, classIndex)
     widget:SetScript("OnMouseWheel", cycleBlessing)
 end
 
-local function onClassTileClick(self, mouse)
-    if mouse == "RightButton" then
-        onChooseBlessing(self, mouse)
+-- Individual blessings ------------------------------------------------------
+
+local function overrideTooltip(btn)
+    local owner, plan = getSelectedPlan()
+    local c = flyout.c
+    local overrides = plan.normal[c]
+    local id = overrides and overrides[btn.memberName]
+    GameTooltip:SetText(btn.memberName, Theme.ClassColor(ns.CLASSES[c]))
+    GameTooltip:AddLine("Class default: " .. (ns.BLESSING_LABELS[plan.assign[c]] or "None"))
+    if id then GameTooltip:AddLine("Override: " .. ns.BLESSING_LABELS[id]) end
+    if not ns.Sync.CanControl(owner) then
+        GameTooltip:AddLine("View only")
+        return
+    end
+    if not knowsSpell(owner, "spells", btn.id) then
+        GameTooltip:AddLine("Not learned")
+    elseif btn.id == id then
+        GameTooltip:AddLine("Click to restore class default")
+    else
+        GameTooltip:AddLine("Click for " .. ns.BLESSING_LABELS[btn.id])
+    end
+    if id then GameTooltip:AddLine("Right-click to restore class default") end
+end
+
+local function chooseOverride(btn, mouse)
+    if InCombatLockdown() or not flyout:IsShown() then return end
+    local owner, plan = getSelectedPlan()
+    local member = ns.byName[btn.memberName]
+    if owner ~= flyout.owner or not member or member.c ~= flyout.c then return end
+    local overrides = plan.normal[member.c]
+    local id = btn.id
+    if mouse == "RightButton" or (overrides and overrides[member.name] == id) then
+        id = nil
+    elseif not knowsSpell(owner, "spells", id) then
+        return
+    end
+    ns.Sync.AssignOverride(owner, member.c, member.name, id)
+end
+
+local function createMemberRow(index)
+    local item = CreateFrame("Frame", nil, flyout)
+    item:SetSize(MEMBER_W, MEMBER_H)
+    item:SetPoint("TOPLEFT", GAP, -MEMBER_H * index - GAP)
+    item.mark = item:CreateTexture(nil, "ARTWORK")
+    item.mark:SetSize(2, MEMBER_ICON)
+    item.mark:SetPoint("LEFT")
+    item.label = W.Text(item, 12)
+    item.label:SetPoint("LEFT", GAP, 0)
+    item.label:SetPoint("RIGHT", -#BLESSING_ORDER * MEMBER_H - GAP, 0)
+    item.label:SetWordWrap(false)
+    item.buttons = {}
+    for j, id in ipairs(BLESSING_ORDER) do
+        local btn = W.Tile(item, MEMBER_ICON, chooseOverride, overrideTooltip)
+        btn.id = id
+        btn:SetPoint("RIGHT", (j - #BLESSING_ORDER) * MEMBER_H, 0)
+        local spell = ns.spells[id]
+        btn.icon:SetTexture((spell and spell.icon) or (ICON_PREFIX .. FALLBACK_ICONS[id]))
+        item.buttons[id] = btn
+    end
+    memberRows[index] = item
+    return item
+end
+
+local function renderMember(index, member, plan, editable)
+    local item = memberRows[index] or createMemberRow(index)
+    local overrides = plan.normal[member.c]
+    local id = overrides and overrides[member.name]
+    if item.name ~= member.name or item.c ~= member.c then
+        item.name, item.c = member.name, member.c
+        item.label:SetText(member.name)
+        item.label:SetTextColor(Theme.ClassColor(ns.CLASSES[member.c]))
+    end
+    item.mark:SetColorTexture(unpack(Theme.accent))
+    item.mark:SetShown(id ~= nil)
+    for choice, btn in pairs(item.buttons) do
+        btn.memberName = member.name
+        local inherited = not id and choice == plan.assign[member.c]
+        local alpha = 1
+        if inherited or not editable then alpha = 0.55 end
+        if btn._lastAlpha ~= alpha then
+            btn._lastAlpha = alpha
+            btn:SetAlpha(alpha)
+        end
+        btn:SetState(choice == id or inherited, not knowsSpell(flyout.owner, "spells", choice))
+        if GameTooltip:IsOwned(btn) then
+            overrideTooltip(btn)
+            GameTooltip:Show()
+        end
+    end
+    item:Show()
+end
+
+local function renderFlyout(owner, plan)
+    if not flyout or not flyout:IsShown() then return end
+    local c = flyout.c
+    local total = classTotal[c]
+    if owner ~= flyout.owner or total == 0 then
+        flyout:Hide()
+        return
+    end
+    local pages = ceil(total / PICK_ROWS)
+    local page = min(flyout.page, pages)
+    if flyout.pages ~= pages or flyout.displayPage ~= page then
+        flyout.pages, flyout.page, flyout.displayPage = pages, page, page
+        flyout.nextPage.text:SetText(page .. "/" .. pages .. " >")
+        flyout.nextPage:SetShown(pages > 1)
+    end
+    local offset = (page - 1) * PICK_ROWS
+    local count = 0
+    local editable = ns.Sync.CanControl(owner)
+    for _, member in ipairs(membersRef) do
+        if member.c == c then
+            count = count + 1
+            if count > offset then renderMember(count - offset, member, plan, editable) end
+            if count == offset + PICK_ROWS then break end
+        end
+    end
+    local visible = count - offset
+    for i = visible + 1, #memberRows do memberRows[i]:Hide() end
+    if flyout.visible ~= visible then
+        flyout.visible = visible
+        flyout:SetSize(MEMBER_W + 2 * GAP, (visible + 1) * MEMBER_H + 2 * GAP)
     end
 end
+
+local function createFlyout()
+    flyout = W.Panel(panel, { 0.05, 0.05, 0.05, 0.98 }, Theme.borderControl)
+    flyout:SetFrameStrata("FULLSCREEN_DIALOG")
+    flyout:SetClampedToScreen(true)
+    flyout:EnableMouse(true)
+    flyout.title = W.Text(flyout, 12, Theme.accent)
+    flyout.title:SetPoint("TOPLEFT", PAD, -PAD)
+    local close = W.Button(flyout, "X", MEMBER_ICON, MEMBER_ICON, function() flyout:Hide() end)
+    close:SetPoint("TOPRIGHT", -GAP, -GAP)
+    flyout.nextPage = W.Button(flyout, "", 54, MEMBER_ICON, function()
+        flyout.page = flyout.page % flyout.pages + 1
+        renderFlyout(getSelectedPlan())
+    end)
+    flyout.nextPage:SetPoint("RIGHT", close, "LEFT", -GAP, 0)
+end
+
+local function onClassTileClick(self, mouse)
+    if InCombatLockdown() then return end
+    local wasOpen = flyout and flyout:IsShown() and flyout.c == self.c
+    if flyout then flyout:Hide() end
+    if mouse == "RightButton" then
+        onChooseBlessing(self, mouse)
+        return
+    end
+    if wasOpen or classTotal[self.c] == 0 then return end
+    picker:Hide()
+    hideTooltip()
+    if not flyout then createFlyout() end
+    flyout.c, flyout.owner, flyout.page = self.c, selectedPaladin, 1
+    flyout.title:SetText(ns.ClassName(self.c) .. " overrides")
+    flyout:ClearAllPoints()
+    flyout:SetPoint("BOTTOMLEFT", self, "TOPLEFT", 0, GAP)
+    flyout:Show()
+    renderFlyout(getSelectedPlan())
+end
+
+-- Auras and Judgements ------------------------------------------------------
 
 local function onChooseAura(btn, mouse)
     if InCombatLockdown() then
@@ -314,6 +483,7 @@ local function onBossSlotClick(btn, mouse)
         return
     end
     local wasSameSlot = picker:IsShown() and picker.slot == btn.id
+    if flyout then flyout:Hide() end
     picker:Hide()
     if mouse == "RightButton" then
         ns.Judgements.Assign(btn.id, nil)
@@ -603,6 +773,10 @@ local function buildClassGrid(body)
         row.count = W.Text(row, 10, Theme.text, "RIGHT")
         W.SetFont(row.count, 10, "OUTLINE")
         row.count:SetPoint("BOTTOMRIGHT", -2, 3)
+        row.overrideMark = W.Text(row, 12, Theme.accent)
+        W.SetFont(row.overrideMark, 12, "OUTLINE")
+        row.overrideMark:SetPoint("TOPLEFT", 2, -2)
+        row.overrideMark:SetText("*")
 
         row.buttons = {}
         for j, blessingID in ipairs(BLESSING_ORDER) do
@@ -645,7 +819,7 @@ local function createPanel()
     panel = W.Window("DaddyPowerPlan", holder, width, W.TITLE_BAR_HEIGHT + 10 + BODY_H)
 
     local settingsBtn = W.GlyphButton(panel.bar, "settings", HEADER_ICON_SIZE, function()
-        panel:Hide()
+        if not InCombatLockdown() then panel:Hide() end
         ns.Settings.Open()
     end, "Settings", true)
     settingsBtn:SetPoint("RIGHT", -26, 0)
@@ -697,6 +871,7 @@ local function createPanel()
         self:RegisterEvent("UNIT_PORTRAIT_UPDATE")
     end)
     panel:SetScript("OnHide", function(self)
+        if flyout then flyout:Hide() end
         self:UnregisterEvent("UNIT_PORTRAIT_UPDATE")
         for _, t in ipairs(tabs) do
             t.paladin = nil -- redraw portraits on next open
@@ -767,6 +942,7 @@ local function renderClassGrid(activeName, activePlan, isOwn, controlAlpha)
             row:SetEdge(r, g, b, total > 0 and 1 or 0.3)
         end
         row:SetPip((isOwn and due > 0) and Theme.accent or nil)
+        row.overrideMark:SetShown(activePlan.normal[classIndex] ~= nil)
 
         local chosen = activePlan.assign[classIndex]
         for blessingID, btn in pairs(row.buttons) do
@@ -874,6 +1050,7 @@ function PlanWindow.Toggle()
 end
 
 function PlanWindow.Render(roster)
+    if InCombatLockdown() then return end
     membersRef = roster
     if not (panel and panel:IsShown()) then
         return
@@ -902,6 +1079,7 @@ function PlanWindow.Render(roster)
 
     tallyRosterClasses(roster)
     renderClassGrid(activeName, activePlan, isOwn, controlAlpha)
+    renderFlyout(activeName, activePlan)
     renderAuras(activeName, activePlan, isOwn, controlAlpha)
     renderBossJudgements()
 end

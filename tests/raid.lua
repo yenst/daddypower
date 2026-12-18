@@ -71,6 +71,7 @@ function methods:Show() self.shown = true end
 function methods:Hide() self.shown = false end
 function methods:SetShown(v) self.shown = v end
 function methods:IsShown() return self.shown end
+function methods:SetText(value) self.value = value end
 function methods:SetFrameStrata(value) self.strata = value end
 
 function methods:SetAlpha(a) self._alpha = a end
@@ -91,8 +92,15 @@ function methods:SetSize(w, h) self._w, self._h = w, h end
 function methods:GetScale() return self._scale or 1 end
 
 function methods:SetScale(s)
+    assert(not combat, "Scale changed during combat")
     self._scale = s
     scaleWrites = scaleWrites + 1
+end
+
+local dragStops = 0
+function methods:StopMovingOrSizing()
+    assert(not combat, "Drag stopped during combat")
+    dragStops = dragStops + 1
 end
 
 function methods:SetAttribute(k, v)
@@ -380,11 +388,14 @@ euiUnlockListeners.DaddyPower_Card(false)
 assert(launcher.shown and launcher.strata == "FULLSCREEN_DIALOG")
 SlashCmdList.DADDYPOWER("move")
 assert(ns.Mover.IsActive())
+local overlay = ns.Mover.GetOverlay("DaddyPower_Card")
+overlay.scripts.OnDragStart(overlay)
 combat = true
 eventDispatch("PLAYER_REGEN_DISABLED")
-assert(not ns.Mover.IsActive())
+assert(not ns.Mover.IsActive() and dragStops == 0)
 combat = false
 eventDispatch("PLAYER_REGEN_ENABLED")
+assert(dragStops == 1)
 flush()
 
 -- SPELLS_CHANGED during combat marks spellsDirty -> scanned on PLAYER_REGEN_ENABLED
@@ -441,6 +452,32 @@ flush()
 wisdom.scripts.OnClick(wisdom, "LeftButton")
 flush()
 assert(ns.db.assign[5] == 1 and wisdom.selected)
+
+local classTile, mightChoice, kingsChoice, pageButton
+for _, btn in ipairs(buttons) do
+    if btn.c == 5 and btn.count then classTile = btn end
+end
+classTile.scripts.OnClick(classTile, "LeftButton")
+for _, btn in ipairs(buttons) do
+    if btn.memberName == "raid1" and btn.id == 2 then mightChoice = btn end
+    if btn.memberName == "raid1" and btn.id == 3 then kingsChoice = btn end
+    if btn.text and btn.text.value == "1/4 >" then pageButton = btn end
+end
+pageButton.scripts.OnClick(pageButton)
+assert(mightChoice.memberName == "raid11")
+for i = 1, 3 do pageButton.scripts.OnClick(pageButton) end
+assert(mightChoice.memberName == "raid1")
+combat = true
+mightChoice.scripts.OnClick(mightChoice, "LeftButton")
+combat = false
+kingsChoice.scripts.OnClick(kingsChoice, "LeftButton")
+assert(not ns.db.normal[5].raid1)
+mightChoice.scripts.OnClick(mightChoice, "LeftButton")
+flush()
+assert(ns.byName.raid1.specific == 2 and ns.db.assign[5] == 1 and mightChoice.selected)
+mightChoice.scripts.OnClick(mightChoice, "RightButton")
+flush()
+assert(ns.byName.raid1.id == 1 and not ns.byName.raid1.specific and ns.db.normal[5].raid2 == 1)
 
 local origSetAura = ns.Sync.SetAura
 ns.Sync.SetAura = function(id)
@@ -513,11 +550,18 @@ assert(not devotion.attrs["*type1"] and devotion.selected and wisdom.selected)
 
 local allowControl = false
 ns.Sync.CanControl = function(name) return name == ns.me or allowControl end
+classTile.scripts.OnClick(classTile, "LeftButton")
+mightChoice.scripts.OnClick(mightChoice, "LeftButton")
+assert(not ns.peers.raid7.normal[5])
 wisdom.scripts.OnMouseWheel(wisdom, 1)
 wisdom.scripts.OnClick(wisdom, "RightButton")
 assert(not sentBless)
 
 allowControl = true
+mightChoice.scripts.OnClick(mightChoice, "LeftButton")
+assert(ns.peers.raid7.normal[5].raid1 == 2 and not ns.db.normal[5].raid1)
+mightChoice.scripts.OnClick(mightChoice, "LeftButton")
+assert(not ns.peers.raid7.normal[5])
 wisdom.scripts.OnMouseWheel(wisdom, -1)
 assert(sentBless == "raid752" and ns.db.assign[5] == 1)
 wisdom.scripts.OnClick(wisdom, "RightButton")
@@ -565,6 +609,32 @@ ns.Settings.Open = function() openedSettings = true end
 SlashCmdList.DADDYPOWER("  SETTINGS ")
 assert(openedSettings)
 ns.Settings.Open = origOpenSettings
+
+-- Combat starts while the plan is open and being moved.
+local plan = frames.DaddyPowerPlan
+assert(plan:IsShown())
+local settingsOpens = 0
+Settings.OpenToCategory = function()
+    assert(not combat)
+    settingsOpens = settingsOpens + 1
+end
+plan.bar.scripts.OnDragStart()
+combat = true
+eventDispatch("PLAYER_REGEN_DISABLED")
+plan.bar.scripts.OnDragStop()
+plan.close.scripts.OnClick()
+SlashCmdList.DADDYPOWER("settings")
+ns.Settings.Open()
+local previousScale = ns.db.scale
+ns.db.scale = previousScale + 0.1
+ns.PlanWindow.Render(ns.roster)
+ns.Card.Render({}, 0)
+ns.db.scale = previousScale
+assert(plan:IsShown() and settingsOpens == 0 and dragStops == 1)
+combat = false
+eventDispatch("PLAYER_REGEN_ENABLED")
+flush()
+assert(settingsOpens == 1 and dragStops == 2)
 
 -- O(1) GetAuraDataBySpellName fast path
 local spellNameCalls = 0

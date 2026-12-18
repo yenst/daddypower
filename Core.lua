@@ -771,11 +771,13 @@ local handlers = {
         ns.Mover.OnCombatStart()
     end,
     PLAYER_REGEN_ENABLED = function()
+        ns.W.StopDrag()
         registerUnitTrackingEvents()
         if spellsDirty then
             scanSpells()
         end
         ns.Refresh()
+        ns.Settings.FlushPendingOpen()
     end,
     PLAYER_ALIVE = function()
         ns.Refresh()

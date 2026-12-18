@@ -273,6 +273,19 @@ local function handleMassAssign(msg, sender, isLeader)
     return true, isMine
 end
 
+local function setOverride(plan, classIndex, target, id)
+    local overrides = plan.normal[classIndex]
+    if not overrides then
+        if not id then return end
+        overrides = {}
+        plan.normal[classIndex] = overrides
+    end
+    overrides[target] = id
+    if not next(overrides) then
+        plan.normal[classIndex] = nil
+    end
+end
+
 local function handleNormalAssign(msg, sender, isLeader)
     local touched = false
     local anyMine = false
@@ -284,19 +297,7 @@ local function handleNormalAssign(msg, sender, isLeader)
             if targetState and ns.FindGroupUnit(target) then
                 local classIndex = tonumber(rawClass)
                 local id = positiveID(rawID)
-                local overrides = targetState.normal[classIndex]
-                if id then
-                    if not overrides then
-                        overrides = {}
-                        targetState.normal[classIndex] = overrides
-                    end
-                    overrides[target] = id
-                elseif overrides then
-                    overrides[target] = nil
-                    if not next(overrides) then
-                        targetState.normal[classIndex] = nil
-                    end
-                end
+                setOverride(targetState, classIndex, target, id)
                 touched = true
                 if isMine then
                     anyMine = true
@@ -472,6 +473,20 @@ function Sync.AutoAssign()
 end
 
 -- Manual assignments --------------------------------------------------------
+
+function Sync.AssignOverride(owner, classIndex, target, id)
+    if ns.IsSecret(owner) or ns.IsSecret(target) or ns.IsSecret(id) then return end
+    if not target or not Sync.CanControl(owner) then return end
+    local plan = ns.peers[owner]
+    if owner == ns.me then plan = ns.db end
+    local overrides = plan.normal[classIndex]
+    if (overrides and overrides[target]) == id then return end
+    setOverride(plan, classIndex, target, id)
+    if IsInGroup() then
+        send(format("NASSIGN %s %d %s %d", encodeWireName(owner), classIndex, encodeWireName(target), id or 0))
+    end
+    ns.Refresh()
+end
 
 function Sync.AssignPeer(name, classIndex, blessingID)
     if name == ns.me or not Sync.CanControl(name) then

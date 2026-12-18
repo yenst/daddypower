@@ -13,7 +13,6 @@ ns.Mover = Mover
 local floor = math.floor
 local max = math.max
 local pairs = pairs
-local pcall = pcall
 local type = type
 
 local FILL_ALPHA_IDLE = 0.16
@@ -111,11 +110,7 @@ local function attachHandlers(widget, ov, spec)
         end
         ov._dragging = true
         setOverlayTint(ov, FILL_ALPHA_DRAG)
-        if spec.onDragStart then
-            spec.onDragStart(target)
-        else
-            target:StartMoving()
-        end
+        W.StartDrag(target, spec.onDragStart)
     end)
 
     widget:SetScript("OnDragStop", function()
@@ -125,9 +120,7 @@ local function attachHandlers(widget, ov, spec)
         ov._dragging = false
         setOverlayTint(ov, ov._hovered and FILL_ALPHA_HOVER or FILL_ALPHA_IDLE)
         local target = spec.getFrame and spec.getFrame()
-        if target then
-            target:StopMovingOrSizing()
-        end
+        if not target or not W.StopDrag(target) then return end
         if spec.onDragStop then
             spec.onDragStop(target)
         end
@@ -335,9 +328,7 @@ local function deactivateOverlays()
         if ov then
             if ov._dragging then
                 local target = spec.getFrame and spec.getFrame()
-                if target and target.StopMovingOrSizing then
-                    pcall(target.StopMovingOrSizing, target)
-                end
+                if target then W.StopDrag(target) end
                 ov._dragging = false
             end
             ov._hovered = false

@@ -1,3 +1,8 @@
+## 0.9.7
+
+- Click a class icon to assign Might, Wisdom or Kings to individual players. Right-click a player's blessing to restore the class default. Overrides sync with PallyPower and work on editable Paladin tabs.
+- Settings requests during combat now wait until combat ends. Added combat checks for the assignment window, blessing card and Move Mode, including drags interrupted by combat.
+
 ## 0.9.6
 
 - **New blessing controls** on the card. Left-click for a normal blessing, right-click for Greater and Shift-right-click to skip.

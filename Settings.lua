@@ -11,6 +11,7 @@ local unpack = unpack
 
 local panel
 local categoryID
+local pendingOpen = false
 local refreshers = {}
 
 local function addHeader(text, y)
@@ -182,9 +183,19 @@ function SettingsUI.Refresh()
 end
 
 function SettingsUI.Open()
+    if InCombatLockdown() then
+        if not pendingOpen then ns.Print("Settings will open after combat.") end
+        pendingOpen = true
+        return
+    end
+    pendingOpen = false
     if categoryID then
         Settings.OpenToCategory(categoryID)
     else
         InterfaceOptionsFrame_OpenToCategory(panel)
     end
+end
+
+function SettingsUI.FlushPendingOpen()
+    if pendingOpen then SettingsUI.Open() end
 end

@@ -2,7 +2,7 @@
 ## Title: |cfff0b846DaddyPower|r
 ## Notes: Compact Paladin blessing queue with PallyPower assignment sync.
 ## Author: yenst
-## Version: 0.9.6
+## Version: 0.9.7
 ## X-License: MIT
 ## X-Curse-Project-ID: 1879084
 ## X-Website: https://github.com/yenst/daddypower

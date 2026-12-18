@@ -164,12 +164,21 @@ receive("FREEASSIGN YES | SYMCOUNT 0", roster.party2)
 assert(ns.Sync.CanControl("Other Pal"))
 receive("FREEASSIGN NO | SYMCOUNT 0", roster.party2)
 
+before = #sent
+ns.Sync.AssignOverride("Other Pal", 4, "My Name", 2)
+assert(#sent == before and not peer.normal[4])
+ns.Sync.AssignOverride(ns.me, 4, "Other Pal", 2)
+assert(sent[#sent][1] == "NASSIGN My_Name 4 Other_Pal 2")
+ns.Sync.AssignOverride(ns.me, 4, "Other Pal", nil)
+assert(sent[#sent][1] == "NASSIGN My_Name 4 Other_Pal 0" and not ns.db.normal[4])
+
 isLead = true
 ns.Sync.AssignPeer("Other Pal", 4, 3)
 assert(sent[#sent][1] == "ASSIGN Other Pal 4 3" and sent[#sent][2] == "PARTY" and peer.assign[4] == 3)
 ns.Sync.AssignPeerAura("Other Pal", 2)
 assert(sent[#sent][1] == "AASSIGN Other Pal 2" and peer.aura == 2)
-peer.normal[4] = { ["My Name"] = 2 }
+ns.Sync.AssignOverride("Other Pal", 4, "My Name", 2)
+assert(sent[#sent][1] == "NASSIGN Other_Pal 4 My_Name 2" and peer.normal[4]["My Name"] == 2)
 ns.Sync.AssignPeer("Other Pal", 4, nil)
 assert(sent[#sent - 1][1] == "NASSIGN Other_Pal 4 My_Name 0" and sent[#sent][1] == "ASSIGN Other Pal 4 0")
 assert(not peer.assign[4] and not peer.normal[4])

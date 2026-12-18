@@ -249,14 +249,11 @@ local function buildCounterButton(parent)
     side:SetScript("OnLeave", hideTooltip)
     side:SetScript("OnDragStart", function()
         if not InCombatLockdown() and not ns.db.locked then
-            parent:StartMoving()
+            W.StartDrag(parent)
         end
     end)
     side:SetScript("OnDragStop", function()
-        if InCombatLockdown() then
-            return
-        end
-        parent:StopMovingOrSizing()
+        if not W.StopDrag(parent) then return end
         local point, _, relPoint, x, y = parent:GetPoint(1)
         savePosition(point, relPoint, x, y)
     end)
@@ -616,6 +613,7 @@ function Card.ResetPosition()
 end
 
 function Card.Render(queue, tracked)
+    if InCombatLockdown() then return end
     missingQueue = queue
     lastTracked = tracked or 0
     if not card then
