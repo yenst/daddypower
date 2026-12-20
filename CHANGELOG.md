@@ -1,3 +1,7 @@
+## 0.9.8
+
+- Right-clicking the blessing card now targets only the queued player for Greater Blessings to prevent accidental self-casts when that player is out of line of sight.
+
 ## 0.9.7
 
 - Click a class icon to assign Might, Wisdom or Kings to individual players. Right-click a player's blessing to restore the class default. Overrides sync with PallyPower and work on editable Paladin tabs.

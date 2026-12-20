@@ -17,6 +17,7 @@ local CARD_W = 190
 local CARD_H = 36
 local DEFAULT_POS = { point = "CENTER", relPoint = "CENTER", x = 260, y = 60 }
 local MAX_TOOLTIP_ROWS = 12
+local GREATER_CAST = "/cast [@%s,help,nodead] %s"
 local AVATAR_SIZE = 20
 local AVATAR_RING = 2
 local AVATAR_BASE_X = 54
@@ -554,10 +555,14 @@ local function updateCastAttributes(cast, member)
     cast.bigIcon = big and member.spell.greaterIcon or nil
     cast:SetAttribute("unit", unit)
     cast:SetAttribute("spell", spell)
-    -- Plain type2 excludes Shift-right-click. Disable it for individual overrides
-    -- so the generic spell attribute cannot turn a Greater click into a small cast.
-    cast:SetAttribute("type2", spell and big and "spell" or nil)
-    cast:SetAttribute("spell2", spell and big)
+    -- Give Greater exactly one target, with no default or self-cast fallback.
+    -- Plain type2 keeps Shift-right-click reserved for skipping.
+    local macro
+    if unit and spell and big then
+        macro = GREATER_CAST:format(unit, big)
+    end
+    cast:SetAttribute("type2", macro and "macro" or nil)
+    cast:SetAttribute("macrotext2", macro)
 
     if member then
         local r, g, b = Theme.ClassColor(ns.CLASSES[member.c])

@@ -312,7 +312,9 @@ assert(auraReads == 40 and not alarmCallback and not pendingTimer)
 assert(cast.attrs.unit == "raid1" and cast.attrs.spell == "19740")
 assert(secureAttr(cast, "type", "", "1") == "spell" and secureAttr(cast, "spell", "", "1") == "19740")
 assert(secureAttr(cast, "type", "shift-", "1") == "spell" and secureAttr(cast, "spell", "shift-", "1") == "19740")
-assert(secureAttr(cast, "type", "", "2") == "spell" and secureAttr(cast, "spell", "", "2") == "25782")
+-- Greater must only try the queued unit, even if the cast fails.
+assert(secureAttr(cast, "type", "", "2") == "macro")
+assert(secureAttr(cast, "macrotext", "", "2") == "/cast [@raid1,help,nodead] 25782")
 assert(not secureAttr(cast, "type", "shift-", "2"))
 cast.scripts.PreClick(cast, "RightButton", false)
 cast.scripts.PostClick(cast, "RightButton", false)
@@ -325,7 +327,7 @@ cast.scripts.PostClick(cast, "RightButton", false)
 shiftHeld = false
 flush()
 assert(cast.attrs.unit == "raid2" and cast.attrs.spell == "19742")
-assert(not secureAttr(cast, "type", "", "2") and not cast.attrs.spell2)
+assert(not secureAttr(cast, "type", "", "2") and not cast.attrs.macrotext2)
 
 -- 100 burst events coalesce into 1 aura read
 auras.raid2 = { name = "19742", expirationTime = 150 }
@@ -763,6 +765,7 @@ end
 ns.Refresh()
 flush()
 assert(cast.shown and cast.big and cast.target and not cast.attrs.unit)
+assert(not cast.attrs.type2 and not cast.attrs.macrotext2)
 assert(not secureAttr(cast, "spell", "", "1") and not secureAttr(cast, "spell", "", "2"))
 assert(not devotion.attrs["*type1"] and peerTab.shown and peerTab.art)
 
