@@ -31,8 +31,9 @@ local function makeWidget()
     )
 end
 
-function CreateFrame(kind, name)
+function CreateFrame(kind, name, parent)
     local f = makeWidget()
+    if parent and parent.raidData then parent.indicator = f end
     allWidgets[#allWidgets + 1] = f
     if kind == "Button" then
         buttons[#buttons + 1] = f
@@ -71,6 +72,10 @@ function methods:Show() self.shown = true end
 function methods:Hide() self.shown = false end
 function methods:SetShown(v) self.shown = v end
 function methods:IsShown() return self.shown end
+function methods:IsVisible() return self.shown end
+function methods:GetAttribute(key) return self.attrs[key] end
+function methods:GetFrameLevel() return 1 end
+function methods:SetTexture(value) self.textureID = value end
 function methods:SetText(value) self.value = value end
 function methods:SetFrameStrata(value) self.strata = value end
 
@@ -261,6 +266,8 @@ local tocFiles = {
     "PlanWindow.lua",
     "Minimap.lua",
     "Settings.lua",
+    "BlessingFrames.lua",
+    "Ellesmere.lua",
     "Core.lua",
 }
 for _, file in ipairs(tocFiles) do
@@ -321,6 +328,133 @@ cast.scripts.PostClick(cast, "RightButton", false)
 flush()
 assert(cast.target == "raid1")
 
+-- A late-loaded Forever module. Only the render proxies may be masked.
+local function groupButton(unit, party)
+    local button = makeWidget()
+    button.attrs.unit = unit
+    button.raidData = { health = makeWidget(), _isParty = party }
+    return button
+end
+local raid, override, party = groupButton("raid1"), groupButton("raid2"), groupButton("player", true)
+local saved = { missingBuffsBlessingDPS = { "kings" }, missingBuffsSalvation = true }
+local cachedChoices = { PALADIN = { "might" } }
+local rf = {
+    _scaledProfile = setmetatable({}, { __index = saved }),
+    _scaledPartyProxy = setmetatable({}, { __index = saved }),
+    _scaledExtraProxy = { missingBuffsBlessingExDPS = cachedChoices },
+    _allButtons = { raid, override },
+    _partyAllButtons = { party },
+    GetFFD = function(button) return button.raidData end,
+    RF_FvMissingAnchor = noop,
+    RF_FvMissingUnit = noop,
+    RF_AnchorHost = function(health) return health end,
+    RF_FvBlessingKey = { DAMAGER = "missingBuffsBlessingDPS" },
+    RF_FvBlessingExKey = { DAMAGER = "missingBuffsBlessingExDPS" },
+    LVL_MARKER = 26,
+}
+function hooksecurefunc(obj, key, hook)
+    local original = obj[key]
+    obj[key] = function(...)
+        original(...)
+        hook(...)
+    end
+end
+-- Blizzard frames work without Ellesmere, including sorted and grouped raids.
+local blizz = groupButton("raid1")
+CompactRaidFrame1 = blizz
+CompactRaidGroup2Member1 = groupButton("raid2")
+function CompactUnitFrame_SetUnit(button, unit)
+    button.displayedUnit = unit
+end
+do
+    local original = EllesmereUI
+    EllesmereUI = nil
+    local reads = auraReads
+    ns.Schedule()
+    flush()
+    assert(blizz.indicator.texture.textureID == 19740)
+    assert(CompactRaidGroup2Member1.indicator.texture.textureID == 19742)
+    CompactUnitFrame_SetUnit(blizz, "raid2")
+    flush()
+    assert(blizz.indicator.texture.textureID == 19742)
+    CompactUnitFrame_SetUnit(blizz, "raid1")
+    flush()
+    assert(auraReads == reads and blizz.indicator.texture.textureID == 19740)
+    ns.db.blizzardBlessings = false
+    ns.Schedule()
+    flush()
+    assert(not blizz.indicator:IsShown())
+    ns.db.blizzardBlessings = true
+    EllesmereUI = original
+end
+EllesmereUI._ModuleNS = { EllesmereUIRaidFrames = rf }
+EllesmereUI.Glows = {
+    SpecFromPrefix = function(spec, profile, prefix)
+        assert(prefix == "missingBuffsGlow")
+        if profile.missingBuffsGlowType == 0 then return end
+        return spec
+    end,
+    StartSpecGlow = function(glow, spec, width, height, host)
+        assert(width == height and host == "icon" and spec.excludes[4])
+        glow.active = true
+    end,
+    StopGlow = function(glow) glow.active = false end,
+}
+ns.Schedule()
+flush()
+assert(raid.indicator.texture.textureID == 19740 and override.indicator.texture.textureID == 19742)
+do
+    local icon = override.indicator
+    assert(icon.x == 0 and icon.glow.active and not blizz.indicator.glow)
+    local overlay, tex = makeWidget(), makeWidget()
+    overlay.slots = { { tex = tex } }
+    override.raidData.fvMissing = overlay
+    C_Spell.GetSpellTexture = function(id) return id end
+    function tex:GetTexture() return self.textureID end
+    tex:SetTexture(19740)
+    ns.Schedule()
+    flush()
+    assert(icon.x == 0 and icon.texture.textureID == 19742)
+    tex:SetTexture(1038)
+    ns.Schedule()
+    flush()
+    assert(icon.x == icon.size + icon.edge)
+    overlay:Hide()
+    ns.Schedule()
+    flush()
+    assert(icon.x == 0)
+    saved.missingBuffsGlowType = 0
+    rf.RF_FvMissingAnchor(override, override.raidData)
+    flush()
+    assert(not icon.glow.active)
+    saved.missingBuffsGlowType = 2
+    rf.RF_FvMissingAnchor(override, override.raidData)
+    flush()
+    assert(icon.glow.active)
+end
+assert(party.indicator:IsShown() and #rf._scaledPartyProxy.missingBuffsBlessingDPS == 0)
+assert(next(rf._scaledExtraProxy.missingBuffsBlessingExDPS) == nil)
+assert(cachedChoices.PALADIN[1] == "might")
+-- A layout reload repopulates the party role list while assignments are active.
+rf._scaledPartyProxy.missingBuffsBlessingDPS = { "wisdom" }
+rf.RF_FvMissingAnchor(party, party.raidData)
+flush()
+assert(#rf._scaledPartyProxy.missingBuffsBlessingDPS == 0)
+assert(saved.missingBuffsBlessingDPS[1] == "kings" and rf._scaledProfile.missingBuffsSalvation)
+rf._scaledPartyProxy.showMissingBuffs = false
+rf.RF_FvMissingAnchor(party, party.raidData)
+flush()
+assert(not party.indicator:IsShown())
+rf._scaledPartyProxy.showMissingBuffs = true
+ns.db.ellesmereBlessings = false
+ns.Schedule()
+flush()
+assert(not raid.indicator:IsShown() and rf._scaledProfile.missingBuffsBlessingDPS == saved.missingBuffsBlessingDPS)
+assert(rf._scaledPartyProxy.missingBuffsBlessingDPS[1] == "wisdom")
+assert(rf._scaledExtraProxy.missingBuffsBlessingExDPS == cachedChoices)
+assert(blizz.indicator:IsShown())
+ns.db.ellesmereBlessings = true
+
 -- Shift-right-click skips raid1 -> raid2, which has an individual override.
 shiftHeld = true
 cast.scripts.PostClick(cast, "RightButton", false)
@@ -337,6 +471,14 @@ for _ = 1, 100 do
 end
 flush()
 assert(auraReads == 1 and alarmCallback and not pendingTimer)
+assert(not override.indicator:IsShown() and raid.indicator:IsShown())
+assert(not override.indicator.glow.active)
+assert(not CompactRaidGroup2Member1.indicator:IsShown())
+party.attrs.unit = "raid2"
+rf.RF_FvMissingUnit(party, party.raidData, "raid2")
+flush()
+assert(not party.indicator:IsShown())
+party.attrs.unit = "player"
 print("40 players, 100 events on one player: " .. auraReads .. " aura read")
 
 -- Unrelated aura change never rewrites secure attributes
@@ -348,6 +490,9 @@ assert(attrWrites == 0)
 -- Combat event gating (PvE pauses UNIT_AURA/FLAGS/CONNECTION/PHASE/HEALTH)
 combat = true
 eventDispatch("PLAYER_REGEN_DISABLED")
+assert(not raid.indicator:IsShown())
+assert(not blizz.indicator:IsShown())
+assert(not raid.indicator.glow.active)
 assert(not registeredEvents.UNIT_AURA and not registeredEvents.UNIT_HEALTH)
 eventDispatch("UNIT_AURA", "raid1")
 assert(not pendingTimer)
@@ -365,6 +510,7 @@ assert(registeredEvents.UNIT_AURA and registeredEvents.UNIT_HEALTH)
 assert(spellScans == 0)
 flush()
 assert(not cast.shown and cast.attrs.spell == nil)
+assert(not raid.indicator:IsShown())
 
 -- EllesmereUI Unlock Mode shows a safe non-casting preview when queue is empty, then hides again.
 assert(launcher.shown)
@@ -667,6 +813,7 @@ instance = "pvp"
 now = 1000
 ns.Refresh()
 flush()
+assert(not raid.indicator:IsShown() and not override.indicator:IsShown())
 assert(cast.shown and cast.target == "raid1")
 
 cast.scripts.PostClick(cast, "LeftButton", false)
@@ -839,4 +986,65 @@ eventDispatch("GROUP_ROSTER_UPDATE")
 flush()
 assert(not ns.sim and ns.db.assign == realAssign)
 
-print("Raid, grid, aura, picker, tooltip, combat gating, simulation and settings tests passed")
+-- Solo: a passing paladin's Kings lasts through our own early renewal window.
+IsInGroup = function() return false end
+IsInRaid = IsInGroup
+ns.db.solo = true
+ns.db.early = 120
+ns.db.assign = { [5] = 3 }
+ns.db.normal = {}
+C_SpellBook.IsSpellKnown = function(id) return id == 20217 end
+ns.ScanSpells()
+local expires = now + 60
+auras.player = { name = "20217", expirationTime = expires, isFromPlayerOrPlayerPet = false }
+eventDispatch("GROUP_ROSTER_UPDATE")
+flush()
+assert(not cast.shown and ns.roster[1].due == expires and alarmCallback)
+
+auras.player = { name = "25898", expirationTime = expires, sourceUnit = "target" }
+eventDispatch("UNIT_AURA", "player")
+flush()
+assert(not cast.shown and ns.roster[1].due == expires)
+now = expires
+auras.player = nil
+alarmCallback()
+flush()
+assert(cast.shown and cast.attrs.spell == "20217")
+assert(party.indicator:IsShown() and party.indicator.texture.textureID == 20217)
+
+auras.player = { name = "20217", expirationTime = now + 60, sourceUnit = "player" }
+eventDispatch("UNIT_AURA", "player")
+flush()
+assert(cast.shown and ns.roster[1].state == "due")
+assert(not party.indicator:IsShown())
+IsInGroup = function() return true end
+auras.player.isFromPlayerOrPlayerPet = false
+auras.player.sourceUnit = nil
+eventDispatch("GROUP_ROSTER_UPDATE")
+flush()
+assert(cast.shown and ns.roster[1].state == "due")
+
+-- Standard party members and raid-style party frames resolve the same unit.
+do
+    local standard = groupButton(nil)
+    standard.unit = "party1"
+    PartyFrame = { PartyMemberFramePool = {
+        EnumerateActive = function() return pairs({ [standard] = true }) end,
+    } }
+    CompactPartyFrameMember1 = groupButton("party1")
+    GetNumSubgroupMembers = function() return 1 end
+    eventDispatch("GROUP_ROSTER_UPDATE")
+    flush()
+    assert(standard.indicator.texture.textureID == 20217)
+    assert(CompactPartyFrameMember1.indicator.texture.textureID == 20217)
+    standard.shown = false
+    eventDispatch("EDIT_MODE_LAYOUTS_UPDATED")
+    flush()
+    assert(not standard.indicator:IsShown())
+end
+ns.db.assign = {}
+ns.Refresh()
+flush()
+assert(not CompactPartyFrameMember1.indicator:IsShown())
+assert(rf._scaledProfile.missingBuffsBlessingDPS == saved.missingBuffsBlessingDPS)
+print("Raid, Ellesmere, grid, aura, picker, tooltip, combat gating, simulation and settings tests passed")

@@ -10,6 +10,11 @@ Click the minimap icon or type **/dp** to open assignments. To add a floating sh
 
 Scroll over a class icon or its blessing choices to cycle through learned spells for the selected Paladin. Scroll down to move right or up to move left.
 
+**Missing blessings on group frames** — DaddyPower shows your assigned blessing when a member is missing it. Individual overrides take priority. Icons hide during combat and when buffs are unreadable. Early renewal reminders stay on the card. Both options are on by default and can be changed independently in **/dp settings**.
+
+- **Blessings on Blizzard frames** places a 16-pixel icon at the top center of standard party, raid-style party and raid frames.
+- **Blessings on Ellesmere frames** temporarily disables Ellesmere’s role and class blessing reminders on party, raid and Extra Frames. DaddyPower draws your own assignments using Ellesmere’s **Missing Buffs** position and glow. Leave **Missing Buffs** enabled. Salvation keeps its own slot. Clearing your plan or disabling this option restores Ellesmere’s choices. No edits to Ellesmere files or saved profiles are needed.
+
 **Auto Assign** replaces class blessings once for you and every synced Paladin you can edit. It aims to give each class Kings, Wisdom and Might once each. If coverage is limited, Kings comes first, followed by Might for Warriors, Rogues and Hunters or Wisdom for everyone else. Extra Paladins can be left unassigned. Locked plans and plans without spell data stay in place. Use **Sync** first if someone is missing.
 
 **Individual overrides** — Click a class icon to see its members. For example, set Druids to Wisdom, click the Druid icon, then click Might beside Jeffrey Druidson. The dim selection shows the class default. A bright selection and a stripe beside the name mark an override. An asterisk on the class icon means the plan has overrides. Click the selected override again or right-click any blessing on that player's row to restore the class default. Changing the class blessing preserves overrides. Right-clicking the class clears them all.

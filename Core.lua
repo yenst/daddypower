@@ -54,6 +54,7 @@ local COMBAT_PAUSED_EVENTS = {
 
 local ALWAYS_ON_EVENTS = {
     "PLAYER_ENTERING_WORLD",
+    "EDIT_MODE_LAYOUTS_UPDATED",
     "GROUP_ROSTER_UPDATE",
     "SPELLS_CHANGED",
     "PLAYER_REGEN_DISABLED",
@@ -263,12 +264,32 @@ end
 
 -- Aura inspection -----------------------------------------------------------
 
-local function evaluateAuraMatch(member, expiry, now)
+local function renewalLead(member, aura)
+    local early = ns.db.early
+    if early == 0 or member.unit ~= "player" or IsInGroup() then
+        return early
+    end
+    -- A passing paladin may no longer have a unit token. Keep their blessing
+    -- until it expires, even inside our own early renewal window.
+    local mine = aura.isFromPlayerOrPlayerPet
+    if not ns.IsSecret(mine) and mine ~= nil then
+        if mine then return early end
+        return 0
+    end
+    local source = aura.sourceUnit
+    if not ns.IsSecret(source) and source and source ~= "player" then
+        return 0
+    end
+    return early
+end
+
+local function evaluateAuraMatch(member, aura, now)
+    local expiry = aura.expirationTime
     if ns.IsSecret(expiry) or not expiry or expiry == 0 then
         return "ok", nil
     end
     setMemo(member.name, member.id, expiry)
-    local dueAt = expiry - ns.db.early
+    local dueAt = expiry - renewalLead(member, aura)
     if dueAt > now then
         return "ok", dueAt
     end
@@ -323,6 +344,7 @@ local function scanUnitAurasByIndex(unit, spell)
 end
 
 local function inspectMember(member, now)
+    member.missing = false
     if member.fake then
         if member.fake.state then
             return member.fake.state, nil
@@ -365,7 +387,7 @@ local function inspectMember(member, now)
     end
 
     if matchedAura then
-        return evaluateAuraMatch(member, matchedAura.expirationTime, now)
+        return evaluateAuraMatch(member, matchedAura, now)
     end
 
     local last = memo[member.name]
@@ -377,6 +399,7 @@ local function inspectMember(member, now)
     end
     -- Hidden with nothing remembered counts as missing so the card stays useful in BGs.
     if not hidden then
+        member.missing = true
         memo[member.name] = nil
     end
     return "due", nil
@@ -536,6 +559,7 @@ local function refresh()
     ns.PlanWindow.FlushPendingOpen()
     ns.Card.Render(queue, tracked)
     ns.PlanWindow.Render(roster)
+    ns.BlessingFrames.Render(byUnit)
 end
 
 function ns.Schedule()
@@ -713,6 +737,7 @@ local function onPlayerLogin(self)
 end
 
 local handlers = {
+    EDIT_MODE_LAYOUTS_UPDATED = ns.Schedule,
     PLAYER_LOGIN = function(self)
         onPlayerLogin(self)
     end,
@@ -767,6 +792,7 @@ local handlers = {
         ns.Refresh()
     end,
     PLAYER_REGEN_DISABLED = function()
+        ns.BlessingFrames.Hide()
         pauseCombatUnitEvents()
         ns.Mover.OnCombatStart()
     end,

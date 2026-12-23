@@ -81,6 +81,14 @@ local function populate()
 
     addHeader("Blessing card", 56)
     addToggle("locked", "Lock position", 84)
+    addToggle("ellesmereBlessings", "Blessings on Ellesmere frames", 84, nil, function(value)
+        ns.db.ellesmereBlessings = value
+        ns.Schedule()
+    end, 338)
+    addToggle("blizzardBlessings", "Blessings on Blizzard frames", 110, nil, function(value)
+        ns.db.blizzardBlessings = value
+        ns.Schedule()
+    end, 338)
     addToggle("solo", "Show while solo", 110, nil, function(value)
         ns.db.solo = value
         ns.Schedule()

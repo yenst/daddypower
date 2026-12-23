@@ -2,13 +2,13 @@
 ## Title: |cfff0b846DaddyPower|r
 ## Notes: Compact Paladin blessing queue with PallyPower assignment sync.
 ## Author: yenst
-## Version: 0.9.8
+## Version: 0.9.9
 ## X-License: MIT
 ## X-Curse-Project-ID: 1879084
 ## X-Website: https://github.com/yenst/daddypower
 ## IconTexture: Interface\AddOns\DaddyPower\Media\gorilla
 ## AddonCompartmentFunc: DaddyPowerToggle
-## OptionalDeps: PallyPower, EllesmereUI, EllesmereUIBlizzardSkin, LibDataBroker-1.1, LibDBIcon-1.0
+## OptionalDeps: PallyPower, EllesmereUI, EllesmereUIRaidFrames, EllesmereUIBlizzardSkin, LibDataBroker-1.1, LibDBIcon-1.0
 ## SavedVariablesPerCharacter: DaddyPowerDB
 
 embeds.xml
@@ -25,4 +25,6 @@ Card.lua
 PlanWindow.lua
 Minimap.lua
 Settings.lua
+BlessingFrames.lua
+Ellesmere.lua
 Core.lua

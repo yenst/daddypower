@@ -1,3 +1,10 @@
+## 0.9.9
+
+- See your missing blessings on Blizzard party and raid frames and EllesmereUI party, raid and Extra Frames. Individual player assignments take priority over class assignments.
+- DaddyPower temporarily replaces EllesmereUI’s role reminders with your assignments, using its Missing Buffs position and glow. Salvation stays separate. Clear your plan or turn off the integration to restore EllesmereUI’s reminders.
+- Both integrations are enabled by default and can be toggled separately in **/dp settings**. Icons hide during combat and when buffs are unreadable. Early renewal reminders stay on the blessing card.
+- While solo, the card waits for another Paladin’s blessing to expire before asking you to renew it.
+
 ## 0.9.8
 
 - Right-clicking the blessing card now targets only the queued player for Greater Blessings to prevent accidental self-casts when that player is out of line of sight.
