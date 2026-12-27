@@ -15,6 +15,7 @@ ns.TITLE = "DaddyPower"
 ns.ICON = "Interface\\AddOns\\DaddyPower\\Media\\gorilla"
 ns.LOGO = "Interface\\AddOns\\DaddyPower\\Media\\gorilla-large"
 ns.TAG = "|T" .. ns.ICON .. ":16:16|t |cfff0b846DaddyPower|r  "
+ns.MAX_AURAS = 255
 
 ns.CLASSES = {
     "WARRIOR",
@@ -52,6 +53,7 @@ ns.DEFAULTS = {
     ellesmereBlessings = true,
     blizzardBlessings = true,
     launcherEnabled = false,
+    wildBlessings = false,
     locked = false,
     scale = 1,
     free = false,
@@ -84,12 +86,22 @@ end
 
 -- Unit checks can fail or return secret values on Forever. Fall back instead
 -- of comparing a secret value directly.
-function ns.Flag(check, unit, default)
-    local ok, value = pcall(check, unit)
+function ns.Flag(check, unit, default, ...)
+    local ok, value = pcall(check, unit, ...)
     if not ok or ns.IsSecret(value) then
         return default
     end
     return value and true or false
+end
+
+-- Forever sets isFromPlayerOrPlayerPet for any player's aura. Only the
+-- caster identifies our blessing. A passing Paladin can lose their token.
+function ns.IsOwnBlessing(aura)
+    local source = aura.sourceUnit
+    if ns.IsSecret(source) then return nil end
+    if not source then return false end
+    if source == "player" then return true end
+    return ns.Flag(UnitIsUnit, source, nil, "player")
 end
 
 -- String & chat helpers -----------------------------------------------------

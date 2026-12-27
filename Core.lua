@@ -13,7 +13,7 @@ local MIN_ALARM_DELAY = 0.05
 local AIM_TIMEOUT = 2
 local SECRET_CLICK_TIMEOUT = 1
 local MEMO_DURATION = 3600
-local MAX_AURAS = 255
+local MAX_AURAS = ns.MAX_AURAS
 local UNKNOWN_NAME = _G.UNKNOWNOBJECT or "Unknown"
 
 -- Forever wire slots: Wisdom(1), Might(2), Kings(3), Salvation(4, unused), Light(5), Sanctuary(6).
@@ -156,6 +156,8 @@ local function scanSpells()
             ns.spells[i] = nil
         end
     end
+    ns.Wild.SpellsChanged(BLESSING_RANKS, GREATER_RANKS)
+    if ns.sim then ns.WildButton.Pause() end
 end
 
 ns.ScanSpells = scanSpells
@@ -269,18 +271,9 @@ local function renewalLead(member, aura)
     if early == 0 or member.unit ~= "player" or IsInGroup() then
         return early
     end
-    -- A passing paladin may no longer have a unit token. Keep their blessing
-    -- until it expires, even inside our own early renewal window.
-    local mine = aura.isFromPlayerOrPlayerPet
-    if not ns.IsSecret(mine) and mine ~= nil then
-        if mine then return early end
-        return 0
-    end
-    local source = aura.sourceUnit
-    if not ns.IsSecret(source) and source and source ~= "player" then
-        return 0
-    end
-    return early
+    -- Solo, only renew early when we know we cast this blessing.
+    if ns.IsOwnBlessing(aura) then return early end
+    return 0
 end
 
 local function evaluateAuraMatch(member, aura, now)
@@ -520,8 +513,8 @@ local function refresh()
     end
 
     ns.Wipe(queue)
-    local nextDue = nil
     local now = GetTime()
+    local nextDue = ns.WildButton.Render(now, full, inPvP or aurasSecret)
     local tracked = 0
 
     for i = 1, #roster do
@@ -792,6 +785,7 @@ local handlers = {
         ns.Refresh()
     end,
     PLAYER_REGEN_DISABLED = function()
+        ns.WildButton.Pause()
         ns.BlessingFrames.Hide()
         pauseCombatUnitEvents()
         ns.Mover.OnCombatStart()

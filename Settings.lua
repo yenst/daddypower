@@ -13,6 +13,8 @@ local panel
 local categoryID
 local pendingOpen = false
 local refreshers = {}
+local WILD_X, WILD_Y = 338, 172
+local WILD_NOTE_X, WILD_NOTE_Y, WILD_NOTE_WIDTH = 342, 198, 286
 
 local function addHeader(text, y)
     local label = W.Text(panel, 12, Theme.accent)
@@ -61,6 +63,20 @@ local function refreshControls()
     end
 end
 
+local function addWildBlessings()
+    addToggle("wildBlessings", "Bless players outside your group", WILD_Y, nil, function(value)
+        ns.db.wildBlessings = value
+        if not value then ns.WildButton.Pause() end
+        ns.Schedule()
+    end, WILD_X)
+    local note = W.Text(panel, 11, Theme.muted)
+    note:SetPoint("TOPLEFT", WILD_NOTE_X, -WILD_NOTE_Y)
+    note:SetWidth(WILD_NOTE_WIDTH)
+    note:SetWordWrap(true)
+    note:SetText("Out of combat, target a friendly player and click the gorilla below their nameplate or beside the card. "
+        .. "It picks a missing blessing for their class and level.")
+end
+
 local function populate()
     local logo = panel:CreateTexture(nil, "ARTWORK")
     logo:SetTexture(ns.LOGO)
@@ -95,6 +111,7 @@ local function populate()
     end)
     addToggle("minimap", "Show minimap button", 136, ns.Minimap.IsShown, ns.Minimap.SetShown)
     addToggle("launcherEnabled", "Show gorilla button", 136, nil, ns.Launcher.SetShown, 338)
+    addWildBlessings()
     addSlider("scale", "Scale", 174, 60, 160, 5, 100, "%", ns.Schedule)
     addSlider("early", "Ask for a rebuff before it expires", 220, 0, 120, 5, 1, " sec", ns.Refresh)
 

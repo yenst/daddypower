@@ -94,7 +94,7 @@ end
 
 -- Tooltip & icon helpers ----------------------------------------------------
 
-local function useKeyDown()
+function Card.UseKeyDown()
     if GetCVarBool then
         return GetCVarBool("ActionButtonUseKeyDown") == true
     end
@@ -143,7 +143,7 @@ local function isCastClick(self, mouse)
 end
 
 local function beforeCast(self, mouse, down)
-    if unlockActive or ns.sim or InCombatLockdown() or down ~= useKeyDown() then
+    if unlockActive or ns.sim or InCombatLockdown() or down ~= Card.UseKeyDown() then
         return
     end
     if isCastClick(self, mouse) then
@@ -161,7 +161,7 @@ local function afterCast(self, mouse, down)
         if down then
             return
         end
-    elseif down ~= useKeyDown() then
+    elseif down ~= Card.UseKeyDown() then
         return
     end
     if mouse == "RightButton" and IsShiftKeyDown() then
@@ -325,6 +325,10 @@ local function syncUnlockState()
     unlockActive = nextActive
     if card and not InCombatLockdown() then
         Card.Render(missingQueue, lastTracked)
+        if ns.db.wildBlessings then
+            ns.WildButton.Pause()
+            ns.Schedule()
+        end
     end
 end
 
@@ -608,6 +612,10 @@ end
 
 function Card.GetFrame()
     return card
+end
+
+function Card.IsUnlocked()
+    return unlockActive
 end
 
 function Card.ResetPosition()

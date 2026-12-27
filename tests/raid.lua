@@ -31,8 +31,9 @@ local function makeWidget()
     )
 end
 
-function CreateFrame(kind, name, parent)
+function CreateFrame(kind, name, parent, template)
     local f = makeWidget()
+    f.parent, f.template = parent, template
     if parent and parent.raidData then parent.indicator = f end
     allWidgets[#allWidgets + 1] = f
     if kind == "Button" then
@@ -68,9 +69,17 @@ function methods:UnregisterEvent(ev)
     registeredEvents[ev] = nil
 end
 
-function methods:Show() self.shown = true end
-function methods:Hide() self.shown = false end
-function methods:SetShown(v) self.shown = v end
+function methods:UnregisterAllEvents()
+    wipe(self.events)
+end
+
+local function checkLockdown(self)
+    assert(not combat or self.template ~= "SecureActionButtonTemplate", "Protected button changed in combat")
+end
+
+function methods:Show() checkLockdown(self) self.shown = true end
+function methods:Hide() checkLockdown(self) self.shown = false end
+function methods:SetShown(v) checkLockdown(self) self.shown = v end
 function methods:IsShown() return self.shown end
 function methods:IsVisible() return self.shown end
 function methods:GetAttribute(key) return self.attrs[key] end
@@ -81,8 +90,9 @@ function methods:SetFrameStrata(value) self.strata = value end
 
 function methods:SetAlpha(a) self._alpha = a end
 function methods:GetAlpha() return self._alpha or 1 end
-function methods:ClearAllPoints() self._point = nil end
+function methods:ClearAllPoints() checkLockdown(self) self._point = nil end
 function methods:SetPoint(p, rel, rp, x, y)
+    checkLockdown(self)
     self._point = { p, rel, rp, x, y }
 end
 function methods:GetPoint()
@@ -115,10 +125,20 @@ function methods:SetAttribute(k, v)
 end
 
 methods.CreateMaskTexture = makeWidget
-methods.CreateTexture = makeWidget
-methods.CreateFontString = makeWidget
+function methods:CreateTexture()
+    local texture = makeWidget()
+    self._textures = self._textures or {}
+    self._textures[#self._textures + 1] = texture
+    return texture
+end
+function methods:CreateFontString()
+    local font = makeWidget()
+    self._font = font
+    return font
+end
 methods.GetHighlightTexture = makeWidget
 
+UIParent = makeWidget()
 GameTooltip = makeWidget()
 RegisterStateDriver = noop
 RAID_CLASS_COLORS = setmetatable({}, { __index = function() return { r = 1, g = 1, b = 1 } end })
@@ -263,6 +283,8 @@ local tocFiles = {
     "Mover.lua",
     "Launcher.lua",
     "Card.lua",
+    "WildBlessings.lua",
+    "WildButton.lua",
     "PlanWindow.lua",
     "Minimap.lua",
     "Settings.lua",
@@ -996,12 +1018,12 @@ ns.db.normal = {}
 C_SpellBook.IsSpellKnown = function(id) return id == 20217 end
 ns.ScanSpells()
 local expires = now + 60
-auras.player = { name = "20217", expirationTime = expires, isFromPlayerOrPlayerPet = false }
+auras.player = { name = "20217", expirationTime = expires, isFromPlayerOrPlayerPet = true }
 eventDispatch("GROUP_ROSTER_UPDATE")
 flush()
 assert(not cast.shown and ns.roster[1].due == expires and alarmCallback)
 
-auras.player = { name = "25898", expirationTime = expires, sourceUnit = "target" }
+auras.player = { name = "25898", expirationTime = expires, sourceUnit = "target", isFromPlayerOrPlayerPet = true }
 eventDispatch("UNIT_AURA", "player")
 flush()
 assert(not cast.shown and ns.roster[1].due == expires)
@@ -1048,3 +1070,22 @@ flush()
 assert(not CompactPartyFrameMember1.indicator:IsShown())
 assert(rf._scaledProfile.missingBuffsBlessingDPS == saved.missingBuffsBlessingDPS)
 print("Raid, Ellesmere, grid, aura, picker, tooltip, combat gating, simulation and settings tests passed")
+
+-- Exercise the optional target watcher using the same UI and event loop.
+assert(loadfile("tests/wild.lua"))(ns, {
+    widgets = allWidgets,
+    buttons = buttons,
+    widget = makeWidget,
+    frames = frames,
+    secureAttr = secureAttr,
+    combat = function(value) combat = value end,
+    instance = function(value) instance = value end,
+    advance = function(seconds)
+        now = now + seconds
+        assert(alarmCallback)()
+        flush()
+    end,
+    flush = flush,
+    pending = function() return pendingTimer ~= nil end,
+    writes = function() return attrWrites + scaleWrites end,
+})

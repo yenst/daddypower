@@ -1,3 +1,10 @@
+## 0.9.10
+
+- **Bless players outside your group** is a new option in **/dp settings**. Turn it on, target a friendly player out of combat and click the gorilla just below their nameplate. If the plate is hidden, look beside the blessing card.
+- The spell badge shows a missing blessing for the target’s class. If another Paladin already gave them Kings, a Rogue gets Might and a Shaman gets Wisdom. DaddyPower automatically picks the highest rank you know that the target can receive.
+- The gorilla disappears once your blessing is active. Your party and raid assignments stay unchanged.
+- Fixed solo renewal reminders appearing early for blessings cast by other Paladins.
+
 ## 0.9.9
 
 - See your missing blessings on Blizzard party and raid frames and EllesmereUI party, raid and Extra Frames. Individual player assignments take priority over class assignments.

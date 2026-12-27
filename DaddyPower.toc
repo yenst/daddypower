@@ -2,7 +2,7 @@
 ## Title: |cfff0b846DaddyPower|r
 ## Notes: Compact Paladin blessing queue with PallyPower assignment sync.
 ## Author: yenst
-## Version: 0.9.9
+## Version: 0.9.10
 ## X-License: MIT
 ## X-Curse-Project-ID: 1879084
 ## X-Website: https://github.com/yenst/daddypower
@@ -22,6 +22,8 @@ Widgets.lua
 Mover.lua
 Launcher.lua
 Card.lua
+WildBlessings.lua
+WildButton.lua
 PlanWindow.lua
 Minimap.lua
 Settings.lua

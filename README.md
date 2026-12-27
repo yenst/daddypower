@@ -29,6 +29,14 @@ The 190 × 36 card appears only when someone needs a blessing: blessing icon, pl
 
 Right-click the minimap icon or enter **/dp settings** for the Blizzard AddOns settings panel. The icon uses the bundled LibDBIcon, so drag it to reposition it and minimap button collectors pick it up. Search Keybindings for **DaddyPower** to bind the overview and next cast. Preferences and your assignments persist per character. By default only group leaders and assistants can change your assignments remotely, with leader privileges disabled in instance groups.
 
+## Blessing players in the wild
+
+Enable **Bless players outside your group** in **/dp settings**. It starts off for each character. Out of combat, target a friendly player outside your party or raid. A gorilla appears centered just below their nameplate with the suggested blessing in the corner. If the plate is hidden or unavailable, look beside the blessing card’s saved position, even when the queue is empty. Hover to check the player and spell. **Left-click the gorilla** to cast one normal blessing.
+
+DaddyPower checks for both normal and Greater blessings. It tries Kings first, then Might for Warriors, Rogues and Hunters or Wisdom for everyone else. For example, a Rogue with another Paladin’s Kings gets Might. Hunters can also receive Wisdom, and Druids, Paladins and Shamans can receive Might if their first two choices are covered or unavailable. The button picks a learned rank for the target’s level.
+
+The gorilla disappears when your blessing is active, all useful choices are covered, or DaddyPower cannot read the target’s buffs. It stays hidden in combat, battlegrounds, arenas, simulation and Move Mode. The option works independently of **Show while solo** and **Show gorilla button**. It leaves the normal queue, keybinding and synced assignments alone.
+
 ## Battlegrounds
 
 WoW hides other players' buffs from addons in battlegrounds and arenas. There DaddyPower remembers what you cast and what it last saw, and treats everyone else as missing. It cannot see a blessing from another Paladin or one that was dispelled. The card still hides while you are in combat.
