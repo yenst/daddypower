@@ -1,7 +1,6 @@
 local _, ns = ...
 
--- Neutral dark flat surfaces, crisp 1px borders, and live EllesmereUI skin
--- integration, shared with Dancouncil, Marketplace, and BestedXP.
+-- The standalone palette follows DaylightUI or EllesmereUI when available.
 local floor = math.floor
 local format = string.format
 local pcall = pcall
@@ -51,6 +50,45 @@ local function notifyListeners()
         pcall(listeners[i])
     end
 end
+
+-- DaylightUI ----------------------------------------------------------------
+
+local CARD_COLORS = {
+    bg = "window", bgRaised = "card", bgHover = "controlHover",
+    inset = "sidebar", input = "stage", border = "cardEdge",
+    borderControl = "cardLit", hairline = "line",
+}
+local TEXT_COLORS = { text = "TEXT", muted = "LABEL", dim = "OFF", good = "GOOD", bad = "BAD" }
+
+local function copyColors(keys, source)
+    for name, key in pairs(keys) do
+        local c = source and source[key]
+        local r, g, b = readColor(c)
+        if r then
+            local dest = Theme[name]
+            dest[1], dest[2], dest[3], dest[4] = r, g, b, c[4] or 1
+        end
+    end
+end
+
+local function syncFromDaylight(api)
+    Theme.daylight, Theme.ellesmere, Theme.skin = api, false, nil
+    local r, g, b = api.Accent()
+    if type(r) == "number" and type(g) == "number" and type(b) == "number" then
+        Theme.accent[1], Theme.accent[2], Theme.accent[3] = r, g, b
+    end
+    local file = api.Font()
+    if type(file) == "string" and file ~= "" then Theme.font = file end
+    if api.CardColors then copyColors(CARD_COLORS, api.CardColors()) end
+    if api.Colors then copyColors(TEXT_COLORS, api.Colors()) end
+    if not api.GetSetting then return end
+    local flags = api.GetSetting("general", "textOutline")
+    if type(flags) == "string" then Theme.fontFlags = flags end
+    Theme.fontShadow = api.GetSetting("general", "textShadow") ~= false
+    Theme.bg[4] = api.GetSetting("general", "windowAlpha") or Theme.bg[4]
+end
+
+-- EllesmereUI ---------------------------------------------------------------
 
 local function syncFromSkin(S)
     if type(S) ~= "table" then
@@ -106,10 +144,12 @@ local function syncFromCore()
 end
 
 local function onSkinReady(S)
+    if Theme.daylight then return end
     Theme.skin = S
     syncFromSkin(S)
     if type(S.OnLooksChanged) == "function" then
         S.OnLooksChanged(function()
+            if Theme.daylight then return end
             syncFromSkin(S)
             notifyListeners()
         end)
@@ -124,7 +164,7 @@ function Theme.OnChange(fn)
 end
 
 function Theme.RegisterSkin()
-    if skinRegistered then
+    if skinRegistered or Theme.daylight then
         return
     end
     local eui = _G.EllesmereUI
@@ -135,6 +175,12 @@ function Theme.RegisterSkin()
 end
 
 function Theme.Load()
+    local api = ns.Daylight.Connect()
+    if api then
+        syncFromDaylight(api)
+        notifyListeners()
+        return
+    end
     Theme.RegisterSkin()
     if Theme.skin then
         syncFromSkin(Theme.skin)
@@ -144,7 +190,7 @@ function Theme.Load()
     notifyListeners()
 end
 
-Theme.RegisterSkin()
+if not ns.Daylight.Available() then Theme.RegisterSkin() end
 
 function Theme.Hex(color)
     local c = color or Theme.text
@@ -155,6 +201,10 @@ function Theme.Hex(color)
 end
 
 function Theme.ClassColor(token)
+    if ns.IsSecret(token) then return 0.8, 0.8, 0.8 end
+    if Theme.daylight and Theme.daylight.ClassColor then
+        return Theme.daylight.ClassColor(token)
+    end
     local c = RAID_CLASS_COLORS and RAID_CLASS_COLORS[token]
     if c and c.r then
         return c.r, c.g, c.b

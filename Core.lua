@@ -677,7 +677,11 @@ end
 
 local function onPlayerLogin(self)
     self:UnregisterEvent("PLAYER_LOGIN")
-    if select(2, UnitClass("player")) ~= "PALADIN" then
+    local _, class = UnitClass("player")
+    if ns.IsSecret(class) or class ~= "PALADIN" then return end
+    -- A reload during a fight cannot create secure buttons or place movers.
+    if InCombatLockdown() then
+        self:RegisterEvent("PLAYER_REGEN_ENABLED")
         return
     end
     if C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("PallyPower") then
@@ -790,8 +794,13 @@ local handlers = {
         pauseCombatUnitEvents()
         ns.Mover.OnCombatStart()
     end,
-    PLAYER_REGEN_ENABLED = function()
+    PLAYER_REGEN_ENABLED = function(self)
+        if not ns.db then
+            self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+            return onPlayerLogin(self)
+        end
         ns.W.StopDrag()
+        ns.Daylight.AfterCombat()
         registerUnitTrackingEvents()
         if spellsDirty then
             scanSpells()

@@ -272,28 +272,25 @@ EllesmereUI = {
 
 DaddyPowerDB = { assign = { [5] = 2 }, normal = { [5] = { raid2 = 1 } }, position = { "TOPLEFT", "TOPLEFT", 120, -80 } }
 
--- Load in exact DaddyPower.toc order.
-local tocFiles = {
-    "Init.lua",
-    "Judgements.lua",
-    "Sync.lua",
-    "Simulation.lua",
-    "Theme.lua",
-    "Widgets.lua",
-    "Mover.lua",
-    "Launcher.lua",
-    "Card.lua",
-    "WildBlessings.lua",
-    "WildButton.lua",
-    "PlanWindow.lua",
-    "Minimap.lua",
-    "Settings.lua",
-    "BlessingFrames.lua",
-    "Ellesmere.lua",
-    "Core.lua",
-}
-for _, file in ipairs(tocFiles) do
-    assert(loadfile(file))("DaddyPower", ns)
+-- An extra integration test can set up its own suite before the addon loads.
+local setup = ...
+local run
+if type(setup) == "function" then
+    run = setup(ns, {
+        buttons = buttons, widget = makeWidget, frames = frames, flush = flush,
+        fire = function(...) eventDispatch(...) end,
+        combat = function(value) combat = value end,
+        canvas = function() return settingsCanvas end,
+        pending = function() return pendingTimer ~= nil end,
+        writes = function() return attrWrites + scaleWrites end,
+        eui = euiRegisteredElements,
+    })
+end
+
+-- Load the addon's own Lua in manifest order, without embedded libraries.
+for file in io.lines("DaddyPower.toc") do
+    file = file:match("^([%w_]+%.lua)%s*$")
+    if file then assert(loadfile(file))("DaddyPower", ns) end
 end
 if euiSkinCb then
     euiSkinCb({
@@ -304,6 +301,7 @@ end
 DaddyPowerDB.showLauncher = true -- automatic 0.9.3 default
 eventDispatch("PLAYER_LOGIN")
 flush()
+if run then return run() end
 
 -- Legacy array position migrated to keyed table and registered with EllesmereUI Unlock Mode.
 assert(ns.db.position.point == "TOPLEFT" and ns.db.position.x == 120 and ns.db.position.y == -80)

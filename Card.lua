@@ -1,9 +1,8 @@
 local _, ns = ...
 
 -- Compact floating missing-blessing card (DaddyPowerCard / DaddyPowerNext).
--- Appears only out of combat when someone needs a blessing (or while in
--- EllesmereUI Unlock Mode / Move Mode for positioning); hides via
--- RegisterStateDriver during combat.
+-- Appears out of combat when someone needs a blessing or while unlocked
+-- for positioning. RegisterStateDriver hides it in combat.
 local Theme = ns.Theme
 local W = ns.W
 local Card = {}
@@ -31,7 +30,8 @@ local pcall = pcall
 local type = type
 local unpack = unpack
 
-local card
+local card, holder
+local MOVER = "card"
 local missingQueue = {}
 local lastTracked = 0
 local skippedName
@@ -41,7 +41,7 @@ local lastUnit, lastName, lastSpell, lastBig
 local lastCount, lastFill, lastScale, lastVisible, lastDueMask
 local dueClasses = {}
 
-local euiUnlockActive = false
+local suiteUnlockActive = false
 local moveUnlockActive = false
 local unlockActive = false
 local previewShown = false
@@ -81,10 +81,16 @@ local function savePosition(point, relPoint, x, y)
         x = floor((x or 0) + 0.5),
         y = floor((y or 0) + 0.5),
     }
+    ns.Daylight.Save(MOVER, ns.db.position)
 end
 
 local function applyPosition()
     if not card or InCombatLockdown() then
+        return
+    end
+    if holder then
+        card:ClearAllPoints()
+        card:SetPoint("CENTER", holder, "CENTER", 0, 0)
         return
     end
     local pos = loadPosition() or DEFAULT_POS
@@ -248,14 +254,15 @@ local function buildCounterButton(parent)
     end)
     side:SetScript("OnEnter", showQueueTooltip)
     side:SetScript("OnLeave", hideTooltip)
+    local target = holder or parent
     side:SetScript("OnDragStart", function()
-        if not InCombatLockdown() and not ns.db.locked then
-            W.StartDrag(parent)
+        if not unlockActive and not InCombatLockdown() and not ns.db.locked then
+            W.StartDrag(target)
         end
     end)
     side:SetScript("OnDragStop", function()
-        if not W.StopDrag(parent) then return end
-        local point, _, relPoint, x, y = parent:GetPoint(1)
+        if not W.StopDrag(target) then return end
+        local point, _, relPoint, x, y = target:GetPoint(1)
         savePosition(point, relPoint, x, y)
     end)
     return side
@@ -315,10 +322,10 @@ local function buildAvatars(parent)
     return avatars
 end
 
--- EllesmereUI Unlock Mode & Standalone Mover --------------------------------
+-- UI suite unlock modes and standalone mover --------------------------------
 
 local function syncUnlockState()
-    local nextActive = euiUnlockActive or moveUnlockActive
+    local nextActive = suiteUnlockActive or moveUnlockActive
     if nextActive == unlockActive then
         return
     end
@@ -332,12 +339,12 @@ local function syncUnlockState()
     end
 end
 
-local function onEllesmereUnlockChanged(active)
-    euiUnlockActive = active == true
-    if euiUnlockActive and ns.Mover then
-        ns.Mover.OnEllesmereUnlock(true)
+function Card.OnSuiteUnlock(active)
+    suiteUnlockActive = active == true
+    if suiteUnlockActive and ns.Mover then
+        ns.Mover.OnSuiteUnlock()
     end
-    ns.Launcher.SetMoving(euiUnlockActive)
+    ns.Launcher.SetMoving(suiteUnlockActive)
     syncUnlockState()
 end
 
@@ -351,7 +358,7 @@ local function registerWithMover()
         label = "Blessing Card",
         resetHint = "Right-click to reset position",
         getFrame = function()
-            return card
+            return holder or card
         end,
         setUnlock = function(on)
             moveUnlockActive = on == true
@@ -414,13 +421,14 @@ local function registerWithEllesmere()
     end
     pcall(eui.RegisterUnlockElements, eui, elements, ns.TITLE)
     if type(eui.RegisterUnlockModeListener) == "function" then
-        pcall(eui.RegisterUnlockModeListener, eui, "DaddyPower_Card", onEllesmereUnlockChanged)
+        pcall(eui.RegisterUnlockModeListener, eui, "DaddyPower_Card", Card.OnSuiteUnlock)
     end
 end
 
 local function createCard()
     ns.Launcher.Init()
-    card = CreateFrame("Frame", "DaddyPowerCard", UIParent)
+    holder = ns.Daylight.CardHolder(CARD_W, CARD_H, DEFAULT_POS, loadPosition())
+    card = CreateFrame("Frame", "DaddyPowerCard", holder or UIParent)
     card:SetSize(CARD_W, CARD_H)
     card:SetClampedToScreen(true)
     card:SetClampRectInsets(0, 0, 16, 0) -- leave room for the stacked class avatars
@@ -457,6 +465,7 @@ local function createCard()
     RegisterStateDriver(card, "visibility", "[combat] hide; show")
 
     registerWithMover()
+    ns.Daylight.WatchUnlock()
     registerWithEllesmere()
     Theme.OnChange(registerWithEllesmere)
 end
@@ -622,7 +631,7 @@ function Card.ResetPosition()
     if ns.db then
         ns.db.position = nil
     end
-    applyPosition()
+    if not ns.Daylight.Reset(MOVER) then applyPosition() end
 end
 
 function Card.Render(queue, tracked)
@@ -636,6 +645,10 @@ function Card.Render(queue, tracked)
     if lastScale ~= ns.db.scale then
         lastScale = ns.db.scale
         card:SetScale(lastScale)
+        if holder and holder:GetWidth() ~= CARD_W * lastScale then
+            holder:SetSize(CARD_W * lastScale, CARD_H * lastScale)
+            ns.Daylight.Save(MOVER)
+        end
         if ns.Mover and ns.Mover.IsActive() then
             ns.Mover.RefreshOverlays()
         end

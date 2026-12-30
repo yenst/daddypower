@@ -1,7 +1,6 @@
 local _, ns = ...
 
--- Standalone Move Mode for repositioning DaddyPower without EllesmereUI (and
--- coexisting cleanly when EllesmereUI Unlock Mode is active).
+-- Standalone Move Mode for repositioning DaddyPower between UI suite edits.
 --   * Zero OnUpdate scripts (overlays track target frames natively via SetAllPoints).
 --   * Lazy frame creation (nothing created until Move Mode is opened).
 --   * Combat-lockdown safe: refuses in combat and auto-closes on PLAYER_REGEN_DISABLED.
@@ -356,6 +355,10 @@ function Mover.SetActive(enable, silent)
         return false
     end
 
+    if want and ns.Daylight.IsUnlocked() then
+        if not silent then ns.Print("DaylightUI is already unlocked. Use /dui lock when done.") end
+        return false
+    end
     active = want
     if active then
         activateOverlays()
@@ -407,8 +410,8 @@ function Mover.OnCombatStart()
     end
 end
 
-function Mover.OnEllesmereUnlock(euiActive)
-    if euiActive and active then
+function Mover.OnSuiteUnlock()
+    if active then
         Mover.SetActive(false, true)
     end
 end

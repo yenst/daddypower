@@ -2,8 +2,7 @@ local _, ns = ...
 
 -- Flat UI primitives shared with Dancouncil, Marketplace and BestedXP: crisp
 -- 1-physical-pixel borders, dark neutral surfaces, bundled glyphs, and
--- EllesmereUI skinning (S.Shell, S.Panel, S.Button, S.Checkbox, S.CloseButton)
--- when it is loaded.
+-- optional DaylightUI or EllesmereUI styling.
 local Theme = ns.Theme
 local W = {}
 ns.W = W
@@ -17,6 +16,12 @@ local unpack = unpack
 
 W.TITLE_BAR_HEIGHT = 26
 local ICON_BASE = "Interface\\AddOns\\DaddyPower\\Media\\icons\\"
+local DAYLIGHT_ICON_BASE = "Interface\\AddOns\\DaylightUI\\Media\\"
+local DAYLIGHT_ICONS = {
+    close = DAYLIGHT_ICON_BASE .. "ui-close.png",
+    down = DAYLIGHT_ICON_BASE .. "ui-chevron.png",
+    settings = DAYLIGHT_ICON_BASE .. "gear-small.png",
+}
 local EUI_ICON_BASE = "Interface\\AddOns\\EllesmereUI\\media\\icons\\"
 local EUI_ICONS = {
     close = EUI_ICON_BASE .. "eui-close.png",
@@ -34,6 +39,9 @@ W.ICONS = {
 W.QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
 
 function W.IconPath(nameOrPath)
+    if Theme.daylight and DAYLIGHT_ICONS[nameOrPath] then
+        return DAYLIGHT_ICONS[nameOrPath]
+    end
     if Theme.ellesmere and EUI_ICONS[nameOrPath] then
         return EUI_ICONS[nameOrPath]
     end
@@ -183,7 +191,7 @@ local function setBorderColor(target, r, g, b, a)
         target.border:SetColor(r, g, b, a)
         return
     end
-    local eui = _G.EllesmereUI
+    local eui = Theme.ellesmere and _G.EllesmereUI
     local pp = eui and (eui.PanelPP or eui.PP)
     if pp and pp.SetBorderColor then
         pp.SetBorderColor(target, r, g, b, a)
@@ -192,8 +200,8 @@ end
 
 local function applyTextFont(fs, size, explicitFlags)
     local flags = (explicitFlags ~= nil) and explicitFlags or (Theme.fontFlags or "")
-    local useShadow = (flags == "" and Theme.fontShadow ~= false)
-    local eui = _G.EllesmereUI
+    local useShadow = (Theme.daylight or flags == "") and Theme.fontShadow ~= false
+    local eui = Theme.ellesmere and _G.EllesmereUI
     if eui and type(eui.PrimeFontShadow) == "function" then
         pcall(eui.PrimeFontShadow, fs, useShadow)
     end
@@ -310,9 +318,26 @@ local PANEL_STYLES = {
     input = { bg = "input", border = "border" },
 }
 
+-- Only the queue and main window have a fixed footprint. Use a native shell
+-- there and flat card colors for the frequently redrawn grid and icons.
+local WINDOW_SHELL = { window = true }
+local CARD_SHELL = { window = true, borderPx = 1, noBevel = true }
+
+local function daylightShell(frame, options)
+    local api = Theme.daylight
+    if not api or not api.Skin then return false end
+    local function paint() api.Skin(frame, options) end
+    paint()
+    W.TrackAccent(paint)
+    return true
+end
+
 -- Skinning lives on an inner bgFrame so EUI's restrip pass never touches
 -- caller-created textures on the frame itself.
 function W.Backdrop(frame, styleOrBg, borderColor)
+    if styleOrBg == "raised" and not borderColor and daylightShell(frame, CARD_SHELL) then
+        return frame
+    end
     local bgFrame = CreateFrame("Frame", nil, frame)
     bgFrame:SetAllPoints()
     if frame.GetFrameLevel and bgFrame.SetFrameLevel then
@@ -499,7 +524,7 @@ W.TrackAccent(function()
     end
 end)
 
--- Buttons (EUI-skinned when available) --------------------------------------
+-- Buttons --------------------------------------
 
 local function paintButton(btn)
     if btn._euiSkinned then
@@ -515,7 +540,25 @@ local function paintButton(btn)
     btn.text:SetTextColor(unpack(Theme.text))
 end
 
+-- Keep tiny pagination controls flat so a native caption cannot clip.
+local MIN_BUTTON_WIDTH = 58
+local function daylightButton(parent, label, width, height, onClick)
+    local btn = Theme.daylight.Button(parent, label, height)
+    btn:SetWidth(width)
+    btn:SetScript("OnClick", onClick)
+    function btn:SetSelected(on)
+        self.selected = on == true
+        if self.SetActive then self.SetActive(self.selected) end
+        if self.text then self.text:SetTextColor(unpack(self.selected and Theme.accent or Theme.text)) end
+    end
+    W.TrackAccent(function() btn:SetSelected(btn.selected) end)
+    return btn
+end
+
 function W.Button(parent, label, width, height, onClick)
+    if Theme.daylight and Theme.daylight.Button and width >= MIN_BUTTON_WIDTH then
+        return daylightButton(parent, label, width, height, onClick)
+    end
     local btn = CreateFrame("Button", nil, parent)
     btn.hover = false
     btn.selected = false
@@ -557,8 +600,7 @@ function W.Button(parent, label, width, height, onClick)
     return btn
 end
 
--- Flat glyph button: uses EllesmereUI's icons when loaded, bundled standalone
--- Media/icons/*.tga otherwise.
+-- Flat glyph button. Always keep the bundled glyphs as a fallback.
 function W.GlyphButton(parent, iconKey, size, onClick, tip, bare)
     local btn = CreateFrame("Button", nil, parent)
     btn.hover = false
@@ -611,9 +653,25 @@ function W.GlyphButton(parent, iconKey, size, onClick, tip, bare)
     return btn
 end
 
--- Checkbox (delegates to S.Checkbox when EllesmereUI is active) -------------
+-- Toggles -------------------------------------------------------------------
+
+local function daylightToggle(parent, label, get, set)
+    local sw = Theme.daylight.Switch(parent)
+    local text = W.Text(sw, 12, Theme.text)
+    text:SetPoint("LEFT", sw, "RIGHT", 6, 0)
+    text:SetText(label)
+    sw:SetHitRectInsets(0, -(text:GetStringWidth() or 0) - 6, 0, 0)
+    function sw:Update() self.SetOn(get() == true) end
+    sw:SetScript("OnClick", function(self)
+        set(get() ~= true)
+        self:Update()
+    end)
+    sw:Update()
+    return sw
+end
 
 function W.Toggle(parent, label, get, set)
+    if Theme.daylight and Theme.daylight.Switch then return daylightToggle(parent, label, get, set) end
     local S = Theme.skin
     if S and S.Checkbox then
         local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
@@ -767,6 +825,14 @@ function W.StopDrag(frame)
 end
 
 local function makeCloseButton(bar, frame)
+    local function dismiss()
+        if not InCombatLockdown() then frame:Hide() end
+    end
+    if Theme.daylight and Theme.daylight.Close then
+        local close = Theme.daylight.Close(bar, dismiss, 22)
+        close:SetPoint("RIGHT", -2, 0)
+        return close
+    end
     local close = CreateFrame("Button", nil, bar)
     close:SetSize(22, 22)
     close:SetPoint("RIGHT", -2, 0)
@@ -793,9 +859,7 @@ local function makeCloseButton(bar, frame)
             tex:SetVertexColor(1, 1, 1, 0.65)
         end)
     end
-    close:SetScript("OnClick", function()
-        if not InCombatLockdown() then frame:Hide() end
-    end)
+    close:SetScript("OnClick", dismiss)
     return close
 end
 
@@ -818,7 +882,7 @@ function W.Window(globalName, parent, width, height)
     local S = Theme.skin
     if S and S.Shell then
         S.Shell(frame)
-    else
+    elseif not daylightShell(frame, WINDOW_SHELL) then
         makeSolid(frame, "BACKGROUND", Theme.bg, -8)
         local topStrip = frame:CreateTexture(nil, "BACKGROUND", nil, -5)
         topStrip:SetColorTexture(unpack(Theme.barBg))

@@ -97,8 +97,12 @@ local function populate()
 
     addHeader("Blessing card", 56)
     addToggle("locked", "Lock position", 84)
-    addToggle("ellesmereBlessings", "Blessings on Ellesmere frames", 84, nil, function(value)
-        ns.db.ellesmereBlessings = value
+    local suiteKey, suiteLabel = "ellesmereBlessings", "Blessings on Ellesmere frames"
+    if Theme.daylight then
+        suiteKey, suiteLabel = "daylightBlessings", "Blessings on Daylight frames"
+    end
+    addToggle(suiteKey, suiteLabel, 84, nil, function(value)
+        ns.db[suiteKey] = value
         ns.Schedule()
     end, 338)
     addToggle("blizzardBlessings", "Blessings on Blizzard frames", 110, nil, function(value)
@@ -161,7 +165,9 @@ local function populate()
     local keys = W.Text(panel, 11, Theme.dim)
     keys:SetPoint("TOPLEFT", 18, -488)
     refreshers[#refreshers + 1] = function()
-        if Theme.ellesmere then
+        if Theme.daylight then
+            keys:SetText("/dp opens assignments · /dp move or /dui unlock moves the card and button.")
+        elseif Theme.ellesmere then
             keys:SetText("/dp opens assignments · /dp move or EllesmereUI Unlock Mode moves the card and button.")
         else
             keys:SetText("/dp opens assignments · /dp move repositions the card and button.")

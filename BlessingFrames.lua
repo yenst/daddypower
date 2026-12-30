@@ -152,7 +152,8 @@ function Frames.Render(byUnit)
         hookLayouts()
         renderDefault(byUnit)
     end
-    ns.Ellesmere.Render(byUnit, planned and db.ellesmereBlessings)
+    ns.Daylight.Render(byUnit, planned and db.daylightBlessings and IsInGroup())
+    ns.Ellesmere.Render(byUnit, planned and not ns.Theme.daylight and db.ellesmereBlessings)
     for _, frame in pairs(icons) do
         if not frame.wanted then hideIcon(frame) end
         frame.wanted = nil

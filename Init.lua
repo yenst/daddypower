@@ -50,6 +50,7 @@ ns.JUDGE_LABELS = { "Light", "Wisdom", "Crusader" }
 ns.JUDGE_SPELLS = { 20165, 20166, 21082 } -- Seal of Light, Wisdom, Crusader
 
 ns.DEFAULTS = {
+    daylightBlessings = true,
     ellesmereBlessings = true,
     blizzardBlessings = true,
     launcherEnabled = false,

@@ -1,3 +1,8 @@
+## 0.9.11
+
+- DaylightUI party and raid frames now show the blessing you owe each player. The icons respect individual assignments, hide during combat and leave Daylight’s own indicators in place.
+- Use `/dui unlock` to move the blessing card and gorilla button independently. You can turn off **Blessings on Daylight frames** in `/dp settings`.
+
 ## 0.9.10
 
 - **Bless players outside your group** is a new option in **/dp settings**. Turn it on, target a friendly player out of combat and click the gorilla just below their nameplate. If the plate is hidden, look beside the blessing card.

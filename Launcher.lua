@@ -9,6 +9,7 @@ local STRATA = "FULLSCREEN_DIALOG"
 local FRAME_LEVEL = 100
 local DEFAULT_POS = { point = "CENTER", relPoint = "CENTER", x = 138, y = 60 }
 local KEY = "DaddyPower_Launcher"
+local MOVER = "launcher"
 local button
 local moving = false
 
@@ -32,12 +33,13 @@ end
 
 local function resetPosition()
     ns.db.launcherPosition = nil
-    applyPosition()
+    if not ns.Daylight.Reset(MOVER) then applyPosition() end
 end
 
 local function rememberPosition()
     local point, _, relPoint, x, y = button:GetPoint(1)
     savePosition(nil, point, relPoint, x, y)
+    ns.Daylight.Save(MOVER, ns.db.launcherPosition)
 end
 
 function Launcher.SetShown(show)
@@ -125,7 +127,9 @@ function Launcher.Init()
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    applyPosition()
+    if not ns.Daylight.RegisterMover(MOVER, button, ns.TITLE .. " Button", DEFAULT_POS, loadPosition()) then
+        applyPosition()
+    end
     button:SetShown(ns.db.launcherEnabled)
     ns.Mover.Register({
         key = KEY,
